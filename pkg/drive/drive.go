@@ -603,6 +603,11 @@ func walkPath(p string) string {
 type Page struct {
 	Items []Item `json:"items"`
 	Next  string `json:"next,omitempty"`
+	// LeftOut is how many entries of the folder the listing could not
+	// read and left out of Items (a store error, attributes that do not
+	// decode): so a caller can tell that a name missing from Items may be
+	// there. Not part of any answer sent anywhere.
+	LeftOut int `json:"-"`
 }
 
 // Item types.

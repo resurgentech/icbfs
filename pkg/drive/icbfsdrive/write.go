@@ -944,6 +944,9 @@ var errDriveReadOnly = fmt.Errorf("the drive is read-only: %w", drive.ErrReadOnl
 // wrote and tells history caches that the past has changed; a change
 // whose writes can't all be dated fails (finishDated).
 func (d *Drive) begin(ctx context.Context) (context.Context, func(*error), error) {
+	// A change checks every folder of its walk against the store, whatever
+	// a unit of work holds (UW-18).
+	ctx = drive.WithoutUnit(ctx)
 	if d.cfg.ReadOnly {
 		return ctx, nil, errDriveReadOnly
 	}

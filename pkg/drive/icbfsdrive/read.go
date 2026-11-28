@@ -27,7 +27,8 @@ func (d *Drive) List(ctx context.Context, ref drive.ItemRef, opts drive.ListOpti
 		depth = 1
 	}
 	var items []drive.Item
-	err := d.walk(ctx, ref, drive.WalkOptions{At: opts.At, Depth: depth}, false, func(_ drive.ItemRef, its []drive.Item) error {
+	var left int
+	err := d.walk(ctx, ref, drive.WalkOptions{At: opts.At, Depth: depth}, false, &left, func(_ drive.ItemRef, its []drive.Item) error {
 		items = append(items, its...)
 		return nil
 	})
@@ -46,7 +47,7 @@ func (d *Drive) List(ctx context.Context, ref drive.ItemRef, opts drive.ListOpti
 		}
 	}
 	items = items[start:]
-	page := drive.Page{Items: items}
+	page := drive.Page{Items: items, LeftOut: left}
 	if opts.Limit > 0 && len(items) > opts.Limit {
 		page.Items = items[:opts.Limit]
 		page.Next = page.Items[opts.Limit-1].Path
@@ -66,7 +67,7 @@ var _ drive.Walker = (*Drive)(nil)
 // on a primary-Windows drive the security descriptor its items would
 // inherit.
 func (d *Drive) Walk(ctx context.Context, ref drive.ItemRef, opts drive.WalkOptions, fn drive.WalkFunc) error {
-	return d.walk(ctx, ref, opts, true, fn)
+	return d.walk(ctx, ref, opts, true, nil, fn)
 }
 
 // walkDir is a folder waiting its turn in a walk: what listing it and
@@ -81,8 +82,9 @@ type walkDir struct {
 }
 
 // walk is Walk; sortEach sorts each folder's items for fn (List sorts
-// them all together instead).
-func (d *Drive) walk(ctx context.Context, ref drive.ItemRef, opts drive.WalkOptions, sortEach bool, fn drive.WalkFunc) error {
+// them all together instead). left, if set, counts the entries left out
+// because they could not be read (drive.Page.LeftOut).
+func (d *Drive) walk(ctx context.Context, ref drive.ItemRef, opts drive.WalkOptions, sortEach bool, left *int, fn drive.WalkFunc) error {
 	fsys, err := d.at(ctx, opts.At)
 	if err != nil {
 		return err
@@ -108,9 +110,12 @@ func (d *Drive) walk(ctx context.Context, ref drive.ItemRef, opts drive.WalkOpti
 	for len(stack) > 0 {
 		f := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		items, subs, err := d.walkFolder(ctx, fsys, f, f.level < depth)
+		items, subs, out, err := d.walkFolder(ctx, fsys, f, f.level < depth)
 		if err != nil {
 			return err
+		}
+		if left != nil {
+			*left += out
 		}
 		if sortEach {
 			sortItems(items, opts.Sort)
@@ -133,20 +138,22 @@ func (d *Drive) walk(ctx context.Context, ref drive.ItemRef, opts drive.WalkOpti
 }
 
 // walkFolder is folder f's items, built 16 at a time, and when descend,
-// the folders in it the profile may list, by key. Its items' nodes
+// the folders in it the profile may list, by key; and how many entries it
+// left out because their attributes could not be read. Its items' nodes
 // share one parent: f's key and path, and for the permission checks
 // only the descriptor they'd inherit; none carries its ancestors'
 // attributes, and all are gone when it returns.
-func (d *Drive) walkFolder(ctx context.Context, fsys *icbfs.Filesystem, f walkDir, descend bool) ([]drive.Item, map[string]walkDir, error) {
+func (d *Drive) walkFolder(ctx context.Context, fsys *icbfs.Filesystem, f walkDir, descend bool) ([]drive.Item, map[string]walkDir, int, error) {
 	entries, err := fsys.ReadDir(ctx, f.key)
 	if err != nil {
-		return nil, nil, mapErr(err)
+		return nil, nil, 0, mapErr(err)
 	}
 	parent := []ancestor{{key: f.key, path: f.path, attr: icbfs.Attr{WindowsSDDL: f.inherit}}}
 	items := make([]drive.Item, len(entries))
 	built := make([]bool, len(entries))
 	subs := make([]*walkDir, len(entries))
 	errs := make([]error, len(entries))
+	failed := make([]bool, len(entries))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
 	for i, e := range entries {
@@ -160,6 +167,7 @@ func (d *Drive) walkFolder(ctx context.Context, fsys *icbfs.Filesystem, f walkDi
 			defer func() { <-sem }()
 			a, err := fsys.Stat(ctx, key, typ)
 			if err != nil {
+				failed[i] = true // left out, as before; counted (LeftOut)
 				return
 			}
 			n := &node{fsys: fsys, key: key, typ: typ, name: name, path: joinPath(f.path, name), attr: a, chain: parent}
@@ -178,7 +186,13 @@ func (d *Drive) walkFolder(ctx context.Context, fsys *icbfs.Filesystem, f walkDi
 	wg.Wait()
 	for _, err := range errs {
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
+		}
+	}
+	leftOut := 0
+	for _, f := range failed {
+		if f {
+			leftOut++
 		}
 	}
 	out := items[:0]
@@ -193,7 +207,7 @@ func (d *Drive) walkFolder(ctx context.Context, fsys *icbfs.Filesystem, f walkDi
 		}
 	}
 	clear(items[len(out):])
-	return out, next, nil
+	return out, next, leftOut, nil
 }
 
 // inheritedSDDL is the security descriptor an item in directory n with

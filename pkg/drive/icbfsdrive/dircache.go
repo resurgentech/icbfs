@@ -10,6 +10,7 @@ import (
 
 	"github.com/resurgentech/icbfs/internal/icbfs"
 	"github.com/resurgentech/icbfs/internal/objstore"
+	"github.com/resurgentech/icbfs/pkg/drive"
 )
 
 // DefaultDirCacheBytes is Config.DirCacheBytes's default: 4 MiB by
@@ -63,6 +64,11 @@ type cachedDir struct {
 	attr    icbfs.Attr
 	checked time.Time
 	size    int64
+	// unit and mark are the unit of work whose read checked it, and the
+	// unit's mark then (drive.Unit; 0, 0 with none): that unit's reads use
+	// it again unchecked while its mark stands (T101-3, docs/STATES.md
+	// 9.3 in interloc).
+	unit, mark uint64
 }
 
 // newDirCache is a cache trusting what it read for trust, of at most
@@ -101,13 +107,19 @@ func (c *dirCache) get(key string) (cachedDir, bool) {
 // bucket happened since gen; then drops the least recently used others
 // until the cache is within its bound.
 func (c *dirCache) put(key string, attr icbfs.Attr, checked time.Time, gen uint64) {
+	c.putChecked(key, attr, checked, gen, 0, 0)
+}
+
+// putChecked is put, noting the unit of work whose read checked it and
+// the unit's mark then (0, 0: none).
+func (c *dirCache) putChecked(key string, attr icbfs.Attr, checked time.Time, gen, unit, mark uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.gens[c.bucket(key)] != gen {
 		return
 	}
 	c.remove(key)
-	d := &cachedDir{key: key, attr: attr, checked: checked, size: attr.HeldSize() + cachedDirSelf}
+	d := &cachedDir{key: key, attr: attr, checked: checked, size: attr.HeldSize() + cachedDirSelf, unit: unit, mark: mark}
 	c.nodes[key] = c.lru.PushFront(d)
 	c.bytes += d.size
 	for c.bytes > c.maxBytes && c.lru.Len() > 1 {
@@ -165,6 +177,18 @@ func (d *Drive) dirAttr(ctx context.Context, fsys *icbfs.Filesystem, key string)
 	if ok && d.dirs.trust > 0 && now.Sub(cached.checked) < d.dirs.trust {
 		return cached.attr, nil
 	}
+	// A unit of work's read: a folder it checked while its mark stood is
+	// used as checked (UW-17). A change carries no unit (begin), so its
+	// walk checks every folder (UW-18).
+	u := drive.UnitOf(ctx)
+	var before uint64
+	if u != nil {
+		id, m, live := u.FolderMark()
+		if live && ok && cached.unit == id && cached.mark == m {
+			return cached.attr, nil
+		}
+		before = m
+	}
 	var attr icbfs.Attr
 	var err error
 	if ok {
@@ -176,7 +200,16 @@ func (d *Drive) dirAttr(ctx context.Context, fsys *icbfs.Filesystem, key string)
 		d.dirs.drop(key)
 		return icbfs.Attr{}, err
 	}
-	d.dirs.put(key, attr, now, gen)
+	// Noted as the unit's only if its mark did not move while the folder
+	// was checked (a write or a failed request of the unit meanwhile), and
+	// the unit is live now (its first check is what makes it so).
+	var unit, mark uint64
+	if u != nil {
+		if id, m, live := u.FolderMark(); live && m == before {
+			unit, mark = id, m
+		}
+	}
+	d.dirs.putChecked(key, attr, now, gen, unit, mark)
 	return attr, nil
 }
 
