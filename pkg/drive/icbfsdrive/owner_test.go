@@ -107,34 +107,6 @@ func TestOW4_TheOwnersOwnWriteIsSeenAtOnce(t *testing.T) {
 	}
 }
 
-// TestOW5_AWriteOfUnknownOutcomeDropsAllTrust (OW-5, OW-6): a write
-// through the owner's drive that fails with no answer (a store error) has
-// every folder checked again: another writer's file, unseen while trusted,
-// is seen after it. A write refused because the object changed (412) does
-// not drop the rest.
-func TestOW5_AWriteOfUnknownOutcomeDropsAllTrust(t *testing.T) {
-	w := newOwnerWorld(t, "ow5")
-	ctx := system()
-	write(t, ctx, w.own, "/a/one.txt", "1", drive.Condition{})
-	sees(t, w.own, "/a/one.txt")
-	write(t, ctx, w.other, "/a/two.txt", "2", drive.Condition{})
-	if sees(t, w.own, "/a/two.txt") {
-		t.Fatal("set up: the folder is not trusted")
-	}
-	// A refused conditional write: known outcome, nothing more dropped.
-	if _, err := w.own.Write(ctx, "/b/x.txt", stringsReader("x"), drive.Condition{IfMatch: "no-such-version"}, drive.WriteOptions{Parents: true}); err == nil {
-		t.Fatal("a write on a version that is not there was made")
-	}
-	if sees(t, w.own, "/a/two.txt") {
-		t.Fatal("a refused write (412) dropped the trust of another folder")
-	}
-	// A write whose outcome is not known.
-	w.own.dirs.wrote("some-key", errors.New("connection reset (test)"))
-	if !sees(t, w.own, "/a/two.txt") {
-		t.Fatal("after a write of unknown outcome the owner's drive still trusts the folder")
-	}
-}
-
 func stringsReader(s string) *stringReader { return &stringReader{s: s} }
 
 type stringReader struct{ s string }

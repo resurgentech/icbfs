@@ -3,6 +3,7 @@ package icbfsdrive
 import (
 	"container/list"
 	"context"
+	"errors"
 	"hash/maphash"
 	"io"
 	"sync"
@@ -296,49 +297,62 @@ type dropOnWrite struct {
 	dirs *dirCache
 }
 
-func (s *dropOnWrite) Put(ctx context.Context, key string, body io.Reader, md map[string]string, ifMatch string) (*objstore.Object, error) {
-	o, err := s.Store.Put(ctx, key, body, md, ifMatch)
-	s.dirs.wrote(objstore.BaseKey(key), err)
-	return o, err
-}
-
-func (s *dropOnWrite) PutIfAbsent(ctx context.Context, key string, body io.Reader, md map[string]string) (*objstore.Object, error) {
-	o, err := s.Store.PutIfAbsent(ctx, key, body, md)
-	s.dirs.wrote(objstore.BaseKey(key), err)
-	return o, err
-}
-
-func (s *dropOnWrite) PutParts(ctx context.Context, key string, parts []objstore.Part, md map[string]string, ifMatch string) (*objstore.Object, error) {
-	o, err := s.Store.PutParts(ctx, key, parts, md, ifMatch)
-	s.dirs.wrote(objstore.BaseKey(key), err)
-	return o, err
-}
-
-func (s *dropOnWrite) Delete(ctx context.Context, key string) error {
-	err := s.Store.Delete(ctx, key)
-	s.dirs.wrote(objstore.BaseKey(key), err)
-	return err
-}
-
-func (s *dropOnWrite) Undelete(ctx context.Context, key string) error {
-	err := s.Store.Undelete(ctx, key)
-	s.dirs.wrote(objstore.BaseKey(key), err)
-	return err
-}
-
-func (s *dropOnWrite) Erase(ctx context.Context, key, versionID string) error {
-	err := s.Store.Erase(ctx, key, versionID)
-	s.dirs.wrote(objstore.BaseKey(key), err)
-	return err
-}
-
-func (s *dropOnWrite) EraseAll(ctx context.Context, prefix string) error {
-	err := s.Store.EraseAll(ctx, prefix)
-	s.dirs.dropAll()
-	if err != nil {
-		s.dirs.unknownOutcome(err)
+// done is deferred by each write: the key dropped on every path, a panic
+// of the store's call included (recovered or not above), as before Owner
+// mode; a panic's outcome is not known (OW-5), and the panic goes on.
+func (s *dropOnWrite) done(key string, err *error) {
+	if r := recover(); r != nil {
+		s.dirs.wrote(key, errWritePanicked)
+		panic(r)
 	}
-	return err
+	s.dirs.wrote(key, *err)
+}
+
+var errWritePanicked = errors.New("the store's write panicked")
+
+func (s *dropOnWrite) Put(ctx context.Context, key string, body io.Reader, md map[string]string, ifMatch string) (o *objstore.Object, err error) {
+	defer s.done(objstore.BaseKey(key), &err)
+	return s.Store.Put(ctx, key, body, md, ifMatch)
+}
+
+func (s *dropOnWrite) PutIfAbsent(ctx context.Context, key string, body io.Reader, md map[string]string) (o *objstore.Object, err error) {
+	defer s.done(objstore.BaseKey(key), &err)
+	return s.Store.PutIfAbsent(ctx, key, body, md)
+}
+
+func (s *dropOnWrite) PutParts(ctx context.Context, key string, parts []objstore.Part, md map[string]string, ifMatch string) (o *objstore.Object, err error) {
+	defer s.done(objstore.BaseKey(key), &err)
+	return s.Store.PutParts(ctx, key, parts, md, ifMatch)
+}
+
+func (s *dropOnWrite) Delete(ctx context.Context, key string) (err error) {
+	defer s.done(objstore.BaseKey(key), &err)
+	return s.Store.Delete(ctx, key)
+}
+
+func (s *dropOnWrite) Undelete(ctx context.Context, key string) (err error) {
+	defer s.done(objstore.BaseKey(key), &err)
+	return s.Store.Undelete(ctx, key)
+}
+
+func (s *dropOnWrite) Erase(ctx context.Context, key, versionID string) (err error) {
+	defer s.done(objstore.BaseKey(key), &err)
+	return s.Store.Erase(ctx, key, versionID)
+}
+
+func (s *dropOnWrite) EraseAll(ctx context.Context, prefix string) (err error) {
+	defer func() {
+		r := recover()
+		s.dirs.dropAll()
+		switch {
+		case r != nil:
+			s.dirs.unknownOutcome(errWritePanicked)
+			panic(r)
+		case err != nil:
+			s.dirs.unknownOutcome(err)
+		}
+	}()
+	return s.Store.EraseAll(ctx, prefix)
 }
 
 // wrote drops key after a write of it, as before; and under Owner mode a
