@@ -6,6 +6,7 @@ import (
 	"hash/maphash"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/resurgentech/icbfs/internal/icbfs"
@@ -53,6 +54,58 @@ type dirCache struct {
 	lru   list.List
 	bytes int64
 	gens  [64]uint64
+
+	// owner is Owner mode's word (SetOwner; nil: off), and epoch moves at
+	// each ForgetTrusted: a folder is trusted only at the term and epoch it
+	// was checked at.
+	owner atomic.Pointer[ownerBox]
+	epoch atomic.Uint64
+}
+
+type ownerBox struct{ o Owner }
+
+// Owner is a program's word that it holds its filesystem's writer's lease
+// and sees every write to the filesystem (they are all its own): a Mirror
+// daemon's of its mirror (Owner mode, T101-5a, docs/STATES.md section 10
+// in interloc). Owned is the holding's term, and whether it is held now.
+// The term moves at every event after which what was read before may no
+// longer be trusted: the lease taken (again), renewed late, lost; sync
+// stopped and started.
+type Owner interface {
+	Owned() (term uint64, held bool)
+}
+
+// SetOwner turns Owner mode on for the drive (o) or off (nil): while o
+// says it is held, a folder of the present the drive checked against the
+// store in the same term is used again without asking, for reads and for
+// a change's walk alike. Only a filesystem's one writer may set it. The
+// drive's own writes drop what they write (dropOnWrite), and a write whose
+// outcome is not known drops all trust. A view of the past is never
+// answered from it. Everything trusted before is dropped either way. A
+// drive that never calls it behaves as before.
+func (d *Drive) SetOwner(o Owner) {
+	if o == nil {
+		d.dirs.owner.Store(nil)
+	} else {
+		d.dirs.owner.Store(&ownerBox{o})
+	}
+	d.dirs.epoch.Add(1)
+}
+
+// ForgetTrusted has Owner mode trust nothing it checked before now: each
+// folder is checked at its next use (a conditional read), then trusted
+// again. For a mirror replaced under its daemon, and before a walk that
+// is to see what the store holds.
+func (d *Drive) ForgetTrusted() { d.dirs.epoch.Add(1) }
+
+// ownership is Owner mode now: the term, the epoch, and whether trusting.
+func (c *dirCache) ownership() (term, epoch uint64, owned bool) {
+	b := c.owner.Load()
+	if b == nil {
+		return 0, 0, false
+	}
+	term, held := b.o.Owned()
+	return term, c.epoch.Load(), held
 }
 
 // cachedDirSelf is a cachedDir's own bytes besides its Attr's
@@ -69,6 +122,9 @@ type cachedDir struct {
 	// it again unchecked while its mark stands (T101-3, docs/STATES.md
 	// 9.3 in interloc).
 	unit, mark uint64
+	// owned: checked under Owner mode, in term at epoch (SetOwner).
+	owned       bool
+	term, epoch uint64
 }
 
 // newDirCache is a cache trusting what it read for trust, of at most
@@ -107,19 +163,26 @@ func (c *dirCache) get(key string) (cachedDir, bool) {
 // bucket happened since gen; then drops the least recently used others
 // until the cache is within its bound.
 func (c *dirCache) put(key string, attr icbfs.Attr, checked time.Time, gen uint64) {
-	c.putChecked(key, attr, checked, gen, 0, 0)
+	c.putChecked(key, attr, checked, gen, 0, 0, ownedAt{})
+}
+
+// ownedAt is the Owner mode term and epoch a folder was checked at.
+type ownedAt struct {
+	ok          bool
+	term, epoch uint64
 }
 
 // putChecked is put, noting the unit of work whose read checked it and
 // the unit's mark then (0, 0: none).
-func (c *dirCache) putChecked(key string, attr icbfs.Attr, checked time.Time, gen, unit, mark uint64) {
+func (c *dirCache) putChecked(key string, attr icbfs.Attr, checked time.Time, gen, unit, mark uint64, own ownedAt) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.gens[c.bucket(key)] != gen {
 		return
 	}
 	c.remove(key)
-	d := &cachedDir{key: key, attr: attr, checked: checked, size: attr.HeldSize() + cachedDirSelf, unit: unit, mark: mark}
+	d := &cachedDir{key: key, attr: attr, checked: checked, size: attr.HeldSize() + cachedDirSelf, unit: unit, mark: mark,
+		owned: own.ok, term: own.term, epoch: own.epoch}
 	c.nodes[key] = c.lru.PushFront(d)
 	c.bytes += d.size
 	for c.bytes > c.maxBytes && c.lru.Len() > 1 {
@@ -177,6 +240,12 @@ func (d *Drive) dirAttr(ctx context.Context, fsys *icbfs.Filesystem, key string)
 	if ok && d.dirs.trust > 0 && now.Sub(cached.checked) < d.dirs.trust {
 		return cached.attr, nil
 	}
+	// Owner mode: a folder checked in this term and epoch, for a read or a
+	// change's walk alike (docs/STATES.md section 10 in interloc).
+	term, epoch, owned := d.dirs.ownership()
+	if owned && ok && cached.owned && cached.term == term && cached.epoch == epoch {
+		return cached.attr, nil
+	}
 	// A unit of work's read: a folder it checked while its mark stood is
 	// used as checked (UW-17). A change carries no unit (begin), so its
 	// walk checks every folder (UW-18).
@@ -209,7 +278,14 @@ func (d *Drive) dirAttr(ctx context.Context, fsys *icbfs.Filesystem, key string)
 			unit, mark = id, m
 		}
 	}
-	d.dirs.putChecked(key, attr, now, gen, unit, mark)
+	// Trusted by Owner mode only if it was held across the whole check.
+	var own ownedAt
+	if owned {
+		if t2, e2, o2 := d.dirs.ownership(); o2 && t2 == term && e2 == epoch {
+			own = ownedAt{ok: true, term: term, epoch: epoch}
+		}
+	}
+	d.dirs.putChecked(key, attr, now, gen, unit, mark, own)
 	return attr, nil
 }
 
@@ -221,38 +297,66 @@ type dropOnWrite struct {
 }
 
 func (s *dropOnWrite) Put(ctx context.Context, key string, body io.Reader, md map[string]string, ifMatch string) (*objstore.Object, error) {
-	defer s.dirs.drop(objstore.BaseKey(key))
-	return s.Store.Put(ctx, key, body, md, ifMatch)
+	o, err := s.Store.Put(ctx, key, body, md, ifMatch)
+	s.dirs.wrote(objstore.BaseKey(key), err)
+	return o, err
 }
 
 func (s *dropOnWrite) PutIfAbsent(ctx context.Context, key string, body io.Reader, md map[string]string) (*objstore.Object, error) {
-	defer s.dirs.drop(objstore.BaseKey(key))
-	return s.Store.PutIfAbsent(ctx, key, body, md)
+	o, err := s.Store.PutIfAbsent(ctx, key, body, md)
+	s.dirs.wrote(objstore.BaseKey(key), err)
+	return o, err
 }
 
 func (s *dropOnWrite) PutParts(ctx context.Context, key string, parts []objstore.Part, md map[string]string, ifMatch string) (*objstore.Object, error) {
-	defer s.dirs.drop(objstore.BaseKey(key))
-	return s.Store.PutParts(ctx, key, parts, md, ifMatch)
+	o, err := s.Store.PutParts(ctx, key, parts, md, ifMatch)
+	s.dirs.wrote(objstore.BaseKey(key), err)
+	return o, err
 }
 
 func (s *dropOnWrite) Delete(ctx context.Context, key string) error {
-	defer s.dirs.drop(objstore.BaseKey(key))
-	return s.Store.Delete(ctx, key)
+	err := s.Store.Delete(ctx, key)
+	s.dirs.wrote(objstore.BaseKey(key), err)
+	return err
 }
 
 func (s *dropOnWrite) Undelete(ctx context.Context, key string) error {
-	defer s.dirs.drop(objstore.BaseKey(key))
-	return s.Store.Undelete(ctx, key)
+	err := s.Store.Undelete(ctx, key)
+	s.dirs.wrote(objstore.BaseKey(key), err)
+	return err
 }
 
 func (s *dropOnWrite) Erase(ctx context.Context, key, versionID string) error {
-	defer s.dirs.drop(objstore.BaseKey(key))
-	return s.Store.Erase(ctx, key, versionID)
+	err := s.Store.Erase(ctx, key, versionID)
+	s.dirs.wrote(objstore.BaseKey(key), err)
+	return err
 }
 
 func (s *dropOnWrite) EraseAll(ctx context.Context, prefix string) error {
-	defer s.dirs.dropAll()
-	return s.Store.EraseAll(ctx, prefix)
+	err := s.Store.EraseAll(ctx, prefix)
+	s.dirs.dropAll()
+	if err != nil {
+		s.dirs.unknownOutcome(err)
+	}
+	return err
+}
+
+// wrote drops key after a write of it, as before; and under Owner mode a
+// write whose outcome is not known (not an answer, nor the store's "not
+// there" or "changed meanwhile", which leave the object as it was) drops
+// all trust: what it did to the store is not known.
+func (c *dirCache) wrote(key string, err error) {
+	c.drop(key)
+	if err != nil {
+		c.unknownOutcome(err)
+	}
+}
+
+func (c *dirCache) unknownOutcome(err error) {
+	if c.owner.Load() == nil || objstore.IsNotFound(err) || objstore.IsPreconditionFailed(err) {
+		return
+	}
+	c.epoch.Add(1)
 }
 
 // AbortCopy passes the store's through (objstore.CopyAborter, T82-10
