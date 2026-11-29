@@ -69,40 +69,72 @@ func (w *writtenKeys) forgettable() (keys, prefixes []string) {
 }
 
 // noteWrites is the drive's store as its filesystem writes through it:
-// each write's key goes to its change's writtenKeys.
-type noteWrites struct{ objstore.Store }
+// each write's key goes to its change's writtenKeys; before each write,
+// before (Config.BeforeWrite) is run, its error the write's.
+type noteWrites struct {
+	objstore.Store
+	before func(ctx context.Context) error
+}
+
+func (s *noteWrites) check(ctx context.Context) error {
+	if s.before == nil {
+		return nil
+	}
+	return s.before(ctx)
+}
 
 func (s *noteWrites) Put(ctx context.Context, key string, body io.Reader, md map[string]string, ifMatch string) (*objstore.Object, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	defer noteWritten(ctx, key)
 	return s.Store.Put(ctx, key, body, md, ifMatch)
 }
 
 func (s *noteWrites) PutIfAbsent(ctx context.Context, key string, body io.Reader, md map[string]string) (*objstore.Object, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	defer noteWritten(ctx, key)
 	return s.Store.PutIfAbsent(ctx, key, body, md)
 }
 
 func (s *noteWrites) PutParts(ctx context.Context, key string, parts []objstore.Part, md map[string]string, ifMatch string) (*objstore.Object, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	defer noteWritten(ctx, key)
 	return s.Store.PutParts(ctx, key, parts, md, ifMatch)
 }
 
 func (s *noteWrites) Delete(ctx context.Context, key string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	defer noteWritten(ctx, key)
 	return s.Store.Delete(ctx, key)
 }
 
 func (s *noteWrites) Undelete(ctx context.Context, key string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	defer noteWritten(ctx, key)
 	return s.Store.Undelete(ctx, key)
 }
 
 func (s *noteWrites) Erase(ctx context.Context, key, versionID string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	defer noteWritten(ctx, key)
 	return s.Store.Erase(ctx, key, versionID)
 }
 
 func (s *noteWrites) EraseAll(ctx context.Context, prefix string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	defer noteErasedUnder(ctx, prefix)
 	return s.Store.EraseAll(ctx, prefix)
 }

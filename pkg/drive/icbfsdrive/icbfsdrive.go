@@ -113,6 +113,14 @@ type Config struct {
 	// (DefaultSearchBudget). A cut context stops a search the same way,
 	// with or without a budget.
 	SearchBudget int
+	// BeforeWrite, if set, is run before each request the drive's
+	// filesystem sends to the store that writes (Put, PutIfAbsent,
+	// PutParts, Delete, Undelete, Erase, EraseAll; not AbortCopy, which ends
+	// no version), with the
+	// request's context; an error fails the request, which is not sent. A
+	// mirror daemon puts its records of the write on disk there (interloc
+	// docs/STATES.md IX-24). Nil: nothing is run.
+	BeforeWrite func(ctx context.Context) error
 }
 
 // DefaultSearchBudget is the search budget for a drive that answers
@@ -155,7 +163,7 @@ var _ drive.Drive = (*Drive)(nil)
 // New attaches to the filesystem and finds the drive's root directory.
 func New(ctx context.Context, cfg Config) (*Drive, error) {
 	dirs := newDirCache(cfg.TrustFor, cfg.DirCacheBytes)
-	fsys := icbfs.New(&noteWrites{Store: &dropOnWrite{Store: cfg.Store, dirs: dirs}}, cfg.Filesystem)
+	fsys := icbfs.New(&noteWrites{Store: &dropOnWrite{Store: cfg.Store, dirs: dirs}, before: cfg.BeforeWrite}, cfg.Filesystem)
 	if err := fsys.Attach(ctx); err != nil {
 		fsys.Close()
 		return nil, mapErr(err)
@@ -203,6 +211,15 @@ func (d *Drive) Close() {
 	d.idPaths.reset()
 	d.stopped.reset()
 	d.fs.Close()
+}
+
+// FlushPastMark sends a past-changed mark the drive has put off
+// (pastMarker) now, rather than at its second's end, and waits for one
+// being sent; the error is the mark's (nil when none was put off). A
+// mirror's daemon calls it before it records its run ended clean, so
+// that nothing it does reaches the store after.
+func (d *Drive) FlushPastMark(ctx context.Context) error {
+	return d.past.flushNow(ctx)
 }
 
 // Capabilities: everything.
