@@ -231,6 +231,14 @@ if [ $rc = 0 ] && called "^vmtool --json info veritech02/icbfs-multi-1" &&
   pass "multi: a remote machine's address from vmtool info, its ssh and scp through its own tunnel"
 else fail "multi remote: rc=$rc $(cat "$T/err")"; fi
 
+reset; ENVS=(ICBFS_VM_HOST=veritech02)
+run test/multi/lib.sh 'ip=$(vm_ip icbfs-fuse-test) && scp_from_vm "$ip" /home/ubuntu/xfstests-dev/ltp/fsstress "$ICBFS_TEST_HOME/fsstress"'
+if [ $rc = 0 ] && grep "^scp " "$FAKE_LOG" | grep -q "vmtool tunnel veritech02/icbfs-fuse-test" &&
+  grep "^scp " "$FAKE_LOG" | grep -q "ubuntu@192.168.122.50:/home/ubuntu/xfstests-dev/ltp/fsstress $ICBFS_TEST_HOME/fsstress" &&
+  ! grep -nE '^[[:space:]]*scp ' "$REPO/test/multi/run-multi.sh" >/dev/null; then
+  pass "multi: run-multi.sh copies fsstress back with scp_from_vm, through the guest's own tunnel"
+else fail "multi scp_from_vm: rc=$rc $(cat "$T/err")"; fi
+
 reset; ENVS=()
 (cd "$REPO" && just --list >/dev/null 2>&1 && just --dry-run pjdfstest >"$T/out" 2>&1)
 if ! called "^virsh" && ! called "^vmtool" && grep -q "test/linux/run-pjdfstest.sh *$" "$T/out"; then

@@ -90,8 +90,7 @@ cli fs create -fs "$FS" -root-uid 0 -root-gid 0 >/dev/null
 MAIN_IP=$(vm_ip "$MAIN_VM")
 FSSTRESS=""
 if [ -n "$MAIN_IP" ] && ssh_vm "$MAIN_IP" "test -x /home/ubuntu/xfstests-dev/ltp/fsstress"; then
-  scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    "ubuntu@${MAIN_IP}:/home/ubuntu/xfstests-dev/ltp/fsstress" "$WORK_DIR/fsstress"
+  scp_from_vm "$MAIN_IP" /home/ubuntu/xfstests-dev/ltp/fsstress "$WORK_DIR/fsstress"
   FSSTRESS="$WORK_DIR/fsstress"
 fi
 

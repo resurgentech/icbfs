@@ -42,6 +42,13 @@ scp_to_vm() {
     "${VM_TARGET_SSH_OPTS[@]}" "$2" "ubuntu@$1:$3"
 }
 
+# scp_from_vm <ip> <remote path> <local path>: the copy back, the same way.
+scp_from_vm() {
+  vm_ssh_opts "$1" || return 1
+  scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    "${VM_TARGET_SSH_OPTS[@]}" "ubuntu@$1:$2" "$3"
+}
+
 # vm_ip <name> prints that machine's address (empty while it has none).
 vm_ip() {
   local t ip
