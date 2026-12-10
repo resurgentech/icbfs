@@ -140,7 +140,7 @@ func Open(dir string, s Stamp, opts Options) (*Copy, error) {
 	defer openMu.Unlock()
 	if c := opened[path]; c != nil {
 		if c.stamp != s.String() {
-			return nil, fmt.Errorf("metacopy: %s is open for another stamp", path)
+			return nil, fmt.Errorf("%w: %s", ErrOtherStamp, path)
 		}
 		c.refs++
 		return c, nil
@@ -311,7 +311,7 @@ func (c *Copy) fail(err error) {
 }
 
 func isDiskFull(err error) bool {
-	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, errDiskFull)
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, errDiskFull) || sqliteFull(err)
 }
 
 var errDiskFull = errors.New("disk full")

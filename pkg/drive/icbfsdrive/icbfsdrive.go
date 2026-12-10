@@ -174,8 +174,14 @@ func New(ctx context.Context, cfg Config) (*Drive, error) {
 	dirs := newDirCache(cfg.TrustFor, cfg.DirCacheBytes)
 	// The copy sits under the directory cache and the write notes, so
 	// every read of the present passes it (section 16, "Where it sits").
-	under := &metacopy.Store{Store: cfg.Store}
-	fsys := icbfs.New(&noteWrites{Store: &dropOnWrite{Store: under, dirs: dirs}, before: cfg.BeforeWrite}, cfg.Filesystem)
+	// With no place given it is not there at all (MC-1).
+	var under *metacopy.Store
+	inner := cfg.Store
+	if cfg.Copy.Dir != "" {
+		under = &metacopy.Store{Store: cfg.Store}
+		inner = under
+	}
+	fsys := icbfs.New(&noteWrites{Store: &dropOnWrite{Store: inner, dirs: dirs}, before: cfg.BeforeWrite}, cfg.Filesystem)
 	if err := fsys.Attach(ctx); err != nil {
 		fsys.Close()
 		return nil, mapErr(err)
@@ -185,7 +191,9 @@ func New(ctx context.Context, cfg Config) (*Drive, error) {
 		fsys.Close()
 		return nil, err
 	}
-	under.Copy = mc
+	if under != nil {
+		under.Copy = mc
+	}
 	fsys.EnableLocking(!cfg.NoLocking)
 	if cfg.ReadCache != nil {
 		fsys.SetReadCache(cfg.ReadCache)

@@ -60,12 +60,18 @@ func openCopy(cfg CopyConfig, rootKey string) (*metacopy.Copy, error) {
 	c, err := metacopy.Open(cfg.Dir, metacopy.Stamp{Store: cfg.Store, Filesystem: rootKey},
 		metacopy.Options{BodyLimit: cfg.BodyLimit, CacheKiB: cfg.CacheKiB, Notify: cfg.Notify})
 	if errors.Is(err, metacopy.ErrRefused) {
+		return nil, nil // told by Open (MC-6)
+	}
+	if err != nil {
+		// Never an error to the opener (MC-3, MC-5): it works as Off,
+		// told once.
+		if cfg.Notify != nil {
+			cfg.Notify("the local copy in " + cfg.Dir + " could not be opened, working without it: " + err.Error())
+		}
 		return nil, nil
 	}
-	if err == nil {
-		watchWrongMarks(c) // T106-1d, MC-38
-	}
-	return c, err
+	watchWrongMarks(c) // T106-1d, MC-38
+	return c, nil
 }
 
 func (d *Drive) closeCopy() {

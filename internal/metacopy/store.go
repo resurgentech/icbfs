@@ -89,7 +89,10 @@ func (s *Store) keep(r Row, seq uint64) {
 	c := s.Copy
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.put(r, c.seqOf(r.Key) == seq) // overtaken by a forget or a write: not Confirmed (MC-32)
+	if c.seqOf(r.Key) != seq {
+		return // overtaken by a forget or a write: the row is theirs (MC-21, MC-32)
+	}
+	c.put(r, true)
 }
 
 // notConfirmed leaves key's row Not confirmed without moving its
@@ -113,13 +116,19 @@ func (s *Store) readBody(body io.ReadCloser, o *objstore.Object) (io.ReadCloser,
 		return body, nil, false, nil
 	}
 	b, err := io.ReadAll(io.LimitReader(body, s.Copy.opts.BodyLimit+1))
-	body.Close()
 	if err != nil {
+		body.Close()
 		return nil, nil, false, err
 	}
 	if int64(len(b)) > s.Copy.opts.BodyLimit {
-		return io.NopCloser(bytes.NewReader(b)), nil, false, nil
+		// The store under-reported the size: the caller gets the whole
+		// body, what was read and then the rest; nothing is kept.
+		return struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(b), body), body}, nil, false, nil
 	}
+	body.Close()
 	return io.NopCloser(bytes.NewReader(b)), b, true, nil
 }
 
@@ -128,6 +137,9 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, *objstore.O
 		return s.Store.Get(ctx, key)
 	}
 	r, held, seq, on := s.begin(key)
+	if ModeOf(ctx) == WhatYouHold && (!on || !held || !r.Gone && !r.HasBody) {
+		return nil, nil, ErrNotHeld // never a request (MC-14)
+	}
 	if !isMetadata(ctx, key) && !(held && r.HasBody) {
 		return s.Store.Get(ctx, key) // a file's content: never kept
 	}
@@ -256,6 +268,17 @@ func (s *Store) GetIfChanged(ctx context.Context, key, etag string) (io.ReadClos
 		return s.Store.GetIfChanged(ctx, key, etag)
 	}
 	r, held, seq, on := s.begin(key)
+	if ModeOf(ctx) == WhatYouHold { // never a request (MC-14)
+		switch {
+		case !on || !held || !r.Gone && !r.HasBody:
+			return nil, nil, false, ErrNotHeld
+		case r.Gone:
+			return nil, nil, false, objstore.ErrNotFound
+		case r.ETag == etag:
+			return nil, nil, false, nil
+		}
+		return r.reader(), r.object(), true, nil
+	}
 	if !isMetadata(ctx, key) && !(held && r.HasBody) {
 		// A folder's check (Revalidate) is not marked: a key whose body
 		// the copy holds is metadata, since only metadata is kept.
@@ -326,8 +349,8 @@ func (s *Store) endWrite(key string, seq uint64, row *Row, err *error) {
 	if r == nil && wasConfirmed && objstore.IsPreconditionFailed(*err) {
 		defer c.wrongMark(key) // MC-22, MC-38: after mu is let go
 	}
-	if r == nil && *err == nil && row != nil {
-		c.put(*row, c.seqOf(key) == seq)
+	if r == nil && *err == nil && row != nil && c.seqOf(key) == seq {
+		c.put(*row, true) // a later write or a forget of the key wins (MC-32)
 	}
 	c.mu.Unlock()
 	if r != nil {
@@ -441,6 +464,9 @@ func (s *Store) Undelete(ctx context.Context, key string) (err error) {
 }
 
 func (s *Store) Erase(ctx context.Context, key, versionID string) error {
+	if s.Copy != nil {
+		s.Copy.erase(key, false) // not held while the erase is under way (MC-25)
+	}
 	err := s.Store.Erase(ctx, key, versionID)
 	if s.Copy != nil {
 		s.Copy.erase(key, false) // MC-25: whatever the outcome, the row goes
@@ -449,6 +475,9 @@ func (s *Store) Erase(ctx context.Context, key, versionID string) error {
 }
 
 func (s *Store) EraseAll(ctx context.Context, prefix string) error {
+	if s.Copy != nil {
+		s.Copy.erase(prefix, true) // not held while the erase is under way (MC-25)
+	}
 	err := s.Store.EraseAll(ctx, prefix)
 	if s.Copy != nil {
 		s.Copy.erase(prefix, true)

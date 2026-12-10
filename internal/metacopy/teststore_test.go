@@ -23,6 +23,11 @@ type testStore struct {
 	fail error
 	// during, if set, runs inside the next request, before it is sent.
 	during func()
+	// afterGet, if set, runs once the next Get has its answer, before the
+	// answer reaches the copy.
+	afterGet func()
+	// sizeZero makes Get answer Size 0, as a response with no length.
+	sizeZero bool
 }
 
 // newStore is a throwaway MinIO of the test's own.
@@ -64,7 +69,18 @@ func (m *testStore) Get(ctx context.Context, key string) (io.ReadCloser, *objsto
 	if err := m.req(); err != nil {
 		return nil, nil, err
 	}
-	return m.Store.Get(ctx, key)
+	body, o, err := m.Store.Get(ctx, key)
+	m.mu.Lock()
+	after, zero := m.afterGet, m.sizeZero
+	m.afterGet = nil
+	m.mu.Unlock()
+	if after != nil {
+		after()
+	}
+	if o != nil && zero {
+		o.Size = 0
+	}
+	return body, o, err
 }
 
 func (m *testStore) Head(ctx context.Context, key string) (*objstore.Object, error) {
