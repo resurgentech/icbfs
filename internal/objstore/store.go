@@ -159,8 +159,11 @@ type Store interface {
 	EraseAll(ctx context.Context, prefix string) error
 
 	// List returns every key starting with prefix that has a current
-	// version, with only Key and Size filled in (and LastModified, by
-	// S3Store and AzureStore): what df's "Used" needs.
+	// version, with only Key and Size filled in (and LastModified and
+	// ETag, by S3Store and AzureStore): what df's "Used" needs. A listed
+	// ETag is the one a read of the object gives; an empty ETag means
+	// the store's listing gives no tag (an AsOf view, a test's store),
+	// and nothing may be confirmed by it.
 	// It costs one listing request per thousand or so objects; no store
 	// has anything faster.
 	List(ctx context.Context, prefix string) ([]Object, error)

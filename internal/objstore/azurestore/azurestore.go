@@ -877,6 +877,7 @@ func (s *Store) ListPagesAfter(ctx context.Context, prefix, after string, fn fun
 				continue
 			}
 			if b.Properties != nil {
+				o.ETag = etagString(b.Properties.ETag)
 				o.Size = deref(b.Properties.ContentLength)
 				o.LastModified = deref(b.Properties.LastModified)
 			}

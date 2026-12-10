@@ -701,6 +701,7 @@ func (s *Store) ListPagesAfter(ctx context.Context, prefix, after string, fn fun
 			for _, o := range out.Contents {
 				page = append(page, objstore.Object{
 					Key:          strings.TrimPrefix(aws.ToString(o.Key), s.keyPrefix),
+					ETag:         aws.ToString(o.ETag),
 					Size:         aws.ToInt64(o.Size),
 					LastModified: aws.ToTime(o.LastModified),
 				})

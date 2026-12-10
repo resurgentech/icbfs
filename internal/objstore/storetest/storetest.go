@@ -40,6 +40,7 @@ func Run(t *testing.T, newStore func(*testing.T) objstore.Store) {
 	t.Run("EraseAllAcrossPages", func(t *testing.T) { eraseAllAcrossPages(t, newStore) })
 	t.Run("List", func(t *testing.T) { list(t, newStore) })
 	t.Run("ListPagesMatchesList", func(t *testing.T) { listPagesMatchesList(t, newStore) })
+	t.Run("ListedTagIsTheReadsTag", func(t *testing.T) { listedTagIsTheReadsTag(t, newStore) })
 	t.Run("VersionsSince", func(t *testing.T) { versionsSince(t, newStore) })
 	t.Run("ListPagesAfterAKey", func(t *testing.T) { listPagesAfterAKey(t, newStore) })
 	t.Run("ServerTimeIsTheStoresClock", func(t *testing.T) { serverTimeIsTheStoresClock(t, newStore) })
@@ -1397,5 +1398,38 @@ func versionsSince(t *testing.T, newStore func(*testing.T) objstore.Store) {
 	got, err = objstore.VersionsSince(ctx, store, "k", since)
 	if err != nil || len(got) != 3 {
 		t.Fatalf("after a delete: %d versions, %v; want the same three", len(got), err)
+	}
+}
+
+// listedTagIsTheReadsTag: a plain listing gives each object's tag, the
+// one a read of it gives, for an object written whole and for one sent in
+// parts (S3 tags a multipart object differently from a single PUT).
+func listedTagIsTheReadsTag(t *testing.T, newStore func(*testing.T) objstore.Store) {
+	store := newStore(t)
+	ctx := context.Background()
+	if _, err := store.Put(ctx, "t/whole", strings.NewReader("whole"), nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	part := max(store.PartLimits().Min, 5<<20)
+	size := 2*part + 7
+	data := bytes.Repeat([]byte("p"), int(size))
+	if _, err := store.PutParts(ctx, "t/parts", objstore.StreamParts(bytes.NewReader(data), size, part), nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := store.List(ctx, "t/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 {
+		t.Fatalf("listed %+v; want t/parts and t/whole", listed)
+	}
+	for _, o := range listed {
+		read, err := store.Head(ctx, o.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.ETag == "" || o.ETag != read.ETag {
+			t.Errorf("%s: listed tag %q, a read's %q; want the same, not empty", o.Key, o.ETag, read.ETag)
+		}
 	}
 }
