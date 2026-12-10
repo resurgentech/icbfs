@@ -1,0 +1,153 @@
+#!/bin/bash
+# shellcheck disable=SC2016 # the commands run quoted, in the child bash
+# The harness for test/minio/lib.sh: a fake vmtool (as $VMTOOL_DIR/vmtool)
+# and a fake ssh that records its commands; an ssh -N -L forward is a
+# local listener standing in for MinIO, which records the requests it
+# gets. No VM, no lab host, no Docker.
+#
+#   test/minio/minio_test.sh [script ...]
+#
+# Each script named is also checked for a docker invocation (icbfs-pro
+# passes its server/test/linux/run-logging-test.sh).
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+T="$(mktemp -d)"
+FAKE="$T/bin"
+mkdir -p "$FAKE" "$T/state" "$T/home"
+export FAKE_LOG="$T/calls" FAKE_STATE="$T/state" FAKE_MINIO_LOG="$T/minio-requests"
+export VMTOOL_DIR="$FAKE" PATH="$FAKE:$PATH"
+export ICBFS_TEST_HOME="$T/home" ICBFS_VM_SSH_KEY="$T/id_ed25519"
+cleanup() {
+  # Any listener a failed case left behind, by the pid it wrote.
+  local p
+  for p in "$T"/listener.*.pid; do [ -f "$p" ] && kill "$(cat "$p")" 2>/dev/null; done
+  rm -rf "$T"
+}
+trap cleanup EXIT
+
+cat >"$FAKE/vmtool" <<'EOF'
+#!/bin/bash
+echo "vmtool $*" >>"$FAKE_LOG"
+args=()
+for a in "$@"; do [ "$a" = --json ] || args+=("$a"); done
+set -- "${args[@]}"
+name="${2#*/}"
+s="${FAKE_VMTOOL_STATE:-running}"
+[ -f "$FAKE_STATE/$name" ] && s="$(cat "$FAKE_STATE/$name")"
+case "$1" in
+info)
+  if [ "$s" = missing ]; then
+    echo "{\"error\":{\"code\":\"not_found\",\"message\":\"no VM $name\"}}" >&2
+    exit 1
+  fi
+  ip="192.168.122.60"; [ "$s" = running ] || ip=""
+  echo "{\"name\":\"$name\",\"state\":\"$s\",\"ip\":\"$ip\"}" ;;
+start | create) echo running >"$FAKE_STATE/$name" ;;
+esac
+exit 0
+EOF
+# The listener: answers 200 to everything, records "METHOD path".
+cat >"$T/listener.py" <<'EOF'
+import http.server, os, sys
+log = os.environ["FAKE_MINIO_LOG"]
+class H(http.server.BaseHTTPRequestHandler):
+    def answer(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n:
+            self.rfile.read(n)
+        with open(log, "a") as f:
+            f.write(f"{self.command} {self.path} {self.headers.get('x-minio-force-delete', '')}\n")
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    do_GET = do_PUT = do_DELETE = do_HEAD = do_POST = answer
+    def log_message(self, *a):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+EOF
+# ssh: -N -L <port>:127.0.0.1:9000 becomes the listener on that port.
+cat >"$FAKE/ssh" <<EOF
+#!/bin/bash
+echo "ssh \$*" >>"\$FAKE_LOG"
+fwd=""
+prev=""
+for a in "\$@"; do [ "\$prev" = -L ] && fwd="\$a"; prev="\$a"; done
+if [ -n "\$fwd" ]; then
+  port="\$(echo "\$fwd" | awk -F: '{ print (NF == 4 ? \$2 : \$1) }')"
+  echo \$\$ >"$T/listener.\$\$.pid"
+  exec python3 "$T/listener.py" "\$port"
+fi
+exit 0
+EOF
+for t in scp docker virsh; do
+  printf '#!/bin/bash\necho "%s $*" >>"$FAKE_LOG"\nexit 0\n' "$t" >"$FAKE/$t"
+done
+printf '#!/bin/bash\nexit 0\n' >"$FAKE/sleep"
+chmod +x "$FAKE"/*
+
+fails=0
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1"; sed 's/^/        /' "$FAKE_LOG" "$FAKE_MINIO_LOG" 2>/dev/null; fails=$((fails+1)); }
+reset() { rm -f "$FAKE_LOG" "$FAKE_MINIO_LOG" "$T/out" "$T/err" "$FAKE_STATE"/*; : >"$FAKE_LOG"; : >"$FAKE_MINIO_LOG"; }
+called() { grep -q -- "$1" "$FAKE_LOG"; }
+listeners_gone() { local p; for p in "$T"/listener.*.pid; do [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null && return 1; done; return 0; }
+run() {
+  env -u ICBFS_VM_HOST -u ICBFS_MINIO_VM -u ICBFS_MINIO_ENDPOINT -u ICBFS_MINIO_VM_ENDPOINT -u ICBFS_MINIO_BUCKET \
+    "${ENVS[@]}" timeout -k 5 60 bash -c "source '$HERE/lib.sh' && $*" >"$T/out" 2>"$T/err"
+  rc=$?
+}
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02)
+run 'minio_up && echo "E=$ICBFS_MINIO_ENDPOINT" && echo "V=$ICBFS_MINIO_VM_ENDPOINT" && echo "B=$ICBFS_MINIO_BUCKET" && minio_down
+  minio_up && echo "B2=$ICBFS_MINIO_BUCKET" && minio_down'
+E="$(sed -n 's/^E=//p' "$T/out")"; V="$(sed -n 's/^V=//p' "$T/out")"; B="$(sed -n 's/^B=//p' "$T/out")"
+port="${E##*:}"
+if [ $rc = 0 ] && [[ "$E" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] && [ "$V" = http://192.168.122.60:9000 ]; then
+  pass "both endpoints: $E from here, $V from the test guests"
+else fail "endpoints: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
+
+if grep "^ssh " "$FAKE_LOG" | grep -- "-N" | grep -- "-L 127.0.0.1:$port:127.0.0.1:9000" |
+  grep "vmtool tunnel veritech02/icbfs-minio" | grep -q "ubuntu@192.168.122.60"; then
+  pass "the forward is ssh -N -L to the MinIO guest's 127.0.0.1:9000, through vmtool tunnel"
+else fail "forward"; fi
+
+if [ "$(grep "^ssh " "$FAKE_LOG" | grep "ubuntu@192.168.122.60" | grep -c "date -s")" = 2 ] &&
+  [ "$(grep -c "NTPSynchronized" "$FAKE_LOG")" = 2 ]; then
+  pass "each minio_up sets the MinIO guest's clock (date -s, then timesyncd)"
+else fail "clock"; fi
+
+if [[ "$B" =~ ^icbfs-test-[0-9]+-[0-9]+$ ]] && ! grep -q "^B2=$B$" "$T/out" &&
+  grep -q "^PUT /$B $" "$FAKE_MINIO_LOG" && grep -q "^PUT /$B?versioning $" "$FAKE_MINIO_LOG"; then
+  pass "each run gets its own bucket ($B), created and versioned"
+else fail "bucket: $B"; fi
+
+if grep -q "^DELETE /$B true$" "$FAKE_MINIO_LOG" && ! called "vmtool .*delete" && ! called "vmtool .*stop" &&
+  listeners_gone && ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+  pass "minio_down deletes the bucket and stops the forward; the guest stays"
+else fail "down: $(ls "$T")"; fi
+
+if ! called "^docker" && ! called "^virsh" && ! grep -q -E '^[^#]*\bdocker\b' "$HERE/lib.sh" "$HERE/up.sh" "$HERE/down.sh" "$HERE/with-minio.sh" &&
+  ! grep -q virbr0 "$HERE/lib.sh"; then
+  pass "no docker and no virbr0 in test/minio"
+else fail "docker"; fi
+
+reset; ENVS=(ICBFS_MINIO_VM=veritech03/icbfs-minio FAKE_VMTOOL_STATE=missing)
+run 'minio_up && minio_down'
+if [ $rc = 0 ] && called "^vmtool --json create veritech03/icbfs-minio icbfs-minio.qcow2 --no-wait --pool nvme-thin --memory 2 --vcpus 1$"; then
+  pass "a missing MinIO guest is created from icbfs-minio.qcow2 (ICBFS_MINIO_VM names it)"
+else fail "create: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02)
+run 'minio_down'
+if [ $rc = 0 ] && ! called "^vmtool" && ! called "^ssh"; then
+  pass "minio_down with nothing up does nothing"
+else fail "down alone: rc=$rc $(cat "$T/err")"; fi
+
+for s in "$@"; do
+  if [ -f "$s" ] && ! grep -q -E '^[^#]*\bdocker\b' "$s"; then
+    pass "$(basename "$s") has no docker invocation"
+  else fail "$s: docker, or missing"; fi
+done
+
+echo
+if [ "$fails" = 0 ]; then echo "minio_test: all passed"; else echo "minio_test: $fails failed"; exit 1; fi

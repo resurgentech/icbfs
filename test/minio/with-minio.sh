@@ -1,6 +1,7 @@
 #!/bin/bash
-# Run a command against a fresh, throwaway MinIO, removed afterwards no
-# matter how the command ends (success, failure, Ctrl-C).
+# Run a command against a fresh bucket on the MinIO guest (lib.sh), the
+# bucket deleted and the forward stopped afterwards no matter how the
+# command ends (success, failure, Ctrl-C).
 #
 #   test/minio/with-minio.sh <command> [args...]
 #
@@ -9,6 +10,7 @@
 # versioned), ICBFS_MINIO_ACCESS_KEY and ICBFS_MINIO_SECRET_KEY. Exits
 # with the command's own status.
 set -u
+# shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 if [ $# -eq 0 ]; then
