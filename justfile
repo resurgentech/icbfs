@@ -2,7 +2,6 @@
 
 linux_cmds := "./cmd/icbfs ./cmd/icbfs-cli"
 windows_cmds := "./cmd/icbfs-winfsp ./cmd/icbfs-cli"
-vm_ip := `virsh domifaddr icbfs-fuse-test 2>/dev/null | awk '/ipv4/{print $4}' | cut -d/ -f1`
 
 [private]
 default:
@@ -132,22 +131,24 @@ release VERSION:
     echo "to publish it: git push origin $v"
 
 # --- the VM suites (docs/testing.md) ---
+# With no ip the script finds the VM's own (ICBFS_TEST_VM, ICBFS_VM_HOST: test/vm/target.sh);
+# nothing here asks virsh or vmtool while just reads this file.
 
 # pjdfstest on the Linux VM
-pjdfstest ip=vm_ip:
+pjdfstest ip="":
     test/linux/run-pjdfstest.sh {{ip}}
 
 # The 6 GiB file test on the Linux VM (opt-in, ~10 min)
-largefile-test ip=vm_ip:
+largefile-test ip="":
     test/linux/run-largefile-test.sh {{ip}}
 
 # mount -t fuse.icbfs through the mount helper, on the Linux VM
-mount-helper-test ip=vm_ip:
+mount-helper-test ip="":
     test/linux/run-mount-helper-test.sh {{ip}}
 
 # xfstests on the Linux VM (default -g quick; e.g. just xfstests -g generic/auto)
 xfstests *args:
-    test/linux/run-xfstests.sh {{vm_ip}} {{args}}
+    test/linux/run-xfstests.sh "" {{args}}
 
 # winfsp-tests on the Windows VM: icbfs-ci, icbfs-cs or cmemfs-ci
 winfsp-tests target="icbfs-ci" *args:

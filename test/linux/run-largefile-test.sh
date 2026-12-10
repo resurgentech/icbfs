@@ -5,7 +5,7 @@
 # flush, multipart uploads, truncate, the max-file-size limit), not as
 # routine:
 #
-#   test/linux/run-largefile-test.sh <vm-ip>
+#   test/linux/run-largefile-test.sh [vm-ip]   (none: the VM's own, lib.sh)
 #
 # Against a fresh filesystem with the test runners' 8 GiB limit (8 MiB
 # parts) on a throwaway MinIO, it checks that:
@@ -18,13 +18,16 @@
 # Needs ~13 GB free on the VM for the scratch file and read-back.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
 source "$HERE/lib.sh"
+# The address, before anything starts: given, or the VM's (lib.sh).
+IP="${1:-}"
+[ -n "$IP" ] || IP="$(vm_address)" || exit 1
 if store_needs_minio; then
-  exec "$HERE/../minio/with-minio.sh" "$HERE/run-largefile-test.sh" "$@"
+  exec "$HERE/../minio/with-minio.sh" "$HERE/run-largefile-test.sh" "$IP"
 fi
 store_setup
 
-IP="${1:?usage: run-largefile-test.sh <vm-ip>}"
 FS_NAME="largefile-$(date +%Y%m%d%H%M%S)"
 MNT=/mnt/icbfs-largefile
 
