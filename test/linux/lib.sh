@@ -41,6 +41,21 @@ vm_ip() {
   vm_target_ip "$VM_TARGET"
 }
 
+# vm_ensure: the VM exists, created from its store image when it is
+# remote and missing (test/vm/target.sh).
+vm_ensure() {
+  vm_ensure_target "$VM_TARGET"
+}
+
+# vm_ssh_ready <ip>: sshd answers (through the tunnel for a remote VM).
+vm_ssh_ready() {
+  if vm_target_is_remote "$VM_TARGET"; then
+    ssh_vm "$1" true >/dev/null 2>&1
+  else
+    nc -z -w2 "$1" 22 2>/dev/null
+  fi
+}
+
 # vm_address prints the VM's address or fails saying it has none: what a
 # runner given no address uses.
 vm_address() {

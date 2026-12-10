@@ -6,6 +6,7 @@
 #
 #   ./run-in-desktop.sh 'C:\path\to\app.exe' [screenshot.png] [seconds] [arguments]
 set -euo pipefail
+# shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 exe="$1"
@@ -18,7 +19,9 @@ ip="$(vm_ip)"
 
 scp_vm "$HERE/run-in-desktop.ps1" "Administrator@$ip:C:/Windows/Temp/run-in-desktop.ps1"
 # PowerShell drops an empty argument, so -Arguments only with some.
+# shellcheck disable=SC2016 # the single quotes are PowerShell's
 ssh_vm "$ip" "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Windows\\Temp\\run-in-desktop.ps1 -Exe '$exe' -User '$user'${arguments:+ -Arguments '$arguments'}"
 sleep "$wait"
-virsh screenshot "$VM_NAME" "$shot" >/dev/null
+# vmtool screenshot for a VM on a lab host, virsh for a local one.
+vm_target_screenshot "$VM_TARGET" "$shot"
 echo "$shot"

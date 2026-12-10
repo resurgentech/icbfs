@@ -40,6 +40,32 @@ vm_ip() {
   vm_target_ip "$VM_TARGET"
 }
 
+# vm_ensure: the VM exists, created from its store image when it is
+# remote and missing (test/vm/target.sh); never icbfs-win11-entra.
+vm_ensure() {
+  vm_ensure_target "$VM_TARGET"
+}
+
+# vm_ssh_ready <ip>: sshd answers (through the tunnel for a remote VM).
+vm_ssh_ready() {
+  if vm_target_is_remote "$VM_TARGET"; then
+    ssh_vm "$1" "exit 0" >/dev/null 2>&1
+  else
+    nc -z -w2 "$1" 22 2>/dev/null
+  fi
+}
+
+# vm_stop shuts the VM down: ACPI first (vmtool stop, or virsh shutdown),
+# then, since auto-logon makes Windows ignore that, from inside. Never a
+# power-off.
+vm_stop() {
+  vm_target_stop "$VM_TARGET" 120 vm_stop_inside
+}
+vm_stop_inside() {
+  local ip
+  ip="$(vm_ip)" && [ -n "$ip" ] && ssh_vm "$ip" "Stop-Computer -Force" >/dev/null 2>&1
+}
+
 # sync_vm_clock sets the VM's clock to this host's. A snapshot saved
 # running restores the clock it was saved with, and tests comparing
 # file times with the store's would then fail.

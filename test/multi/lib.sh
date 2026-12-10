@@ -63,8 +63,27 @@ vm_ip() {
 # then every running icbfs-multi-N; with ICBFS_MULTI_ONLY set, only the
 # icbfs-multi-N, so test/linux's VM is free for another run meanwhile.
 machines() {
-  [ -n "${ICBFS_MULTI_ONLY:-}" ] || vm_ip "$MAIN_VM"
-  virsh list --name | grep "^${VM_PREFIX}" | sort -V | while read -r name; do
-    vm_ip "$name"
-  done
+  local names name
+  [ -n "${ICBFS_MULTI_ONLY:-}" ] || vm_ip "$MAIN_VM" || return 1
+  names="$(multi_names running)" || return 1
+  while read -r name; do
+    [ -z "$name" ] || vm_ip "$name"
+  done <<<"$names"
+}
+
+# multi_host prints the host the icbfs-multi-N are on: empty for this
+# machine's libvirt (jetfire), else ICBFS_VM_HOST (test/vm/target.sh).
+multi_host() {
+  local t
+  t="$(vm_target_resolve "${VM_PREFIX}1")" || return 1
+  vm_target_host "$t" || true
+}
+
+# multi_names [all] prints the icbfs-multi-N, sorted: the running ones,
+# or with "all" every one. On a lab host the list is vmtool list <host>.
+multi_names() {
+  local host out
+  host="$(multi_host)" || return 1
+  out="$(vm_target_list "$host" "$VM_PREFIX" "${1:-running}")" || return 1
+  [ -z "$out" ] || sort -V <<<"$out"
 }

@@ -57,6 +57,11 @@ vmtool_json() {
     msg="$(jq -r '.error.message // empty' <"$errf" 2>/dev/null | head -1)"
     [ -n "$msg" ] || msg="$(tail -1 "$errf")"
     rm -f "$errf"
+    if [ "$code" = not_found ]; then
+      # Status 3: the VM is not there. VMTOOL_QUIET_NOT_FOUND keeps it quiet.
+      [ -n "${VMTOOL_QUIET_NOT_FOUND:-}" ] || echo "vmtool $*: $msg" >&2
+      return 3
+    fi
     vm_say_unreachable "$host" "$code" || echo "vmtool $*: ${msg:-exit $rc}" >&2
     return 1
   fi
@@ -149,4 +154,156 @@ vm_target_ssh_opts() {
   # shellcheck disable=SC2034 # read by the lib that called this
   VM_TARGET_SSH_OPTS=(-i "$VM_SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes
     -o "ProxyCommand=env -C $(printf '%q' "$VMTOOL_DIR") $(printf '%q' "$bin") tunnel $1")
+}
+
+# --- start, stop, screenshot, create and delete ---
+#
+# A remote guest is started with vmtool start and stopped with vmtool
+# stop; a local one with virsh. A Windows guest ignores ACPI while
+# auto-logon holds its console (test/windows/README.md), so its lib passes
+# vm_target_stop a command that shuts it down from inside; nothing here
+# powers a guest off. icbfs-win11-entra is never created, cloned or
+# deleted here, only started and stopped like any other guest.
+
+# vm_image_for <name>: "<store image> <memory GiB> <vcpus> [firmware]" for
+# a guest a remote run may create, or failure for any other name. Windows
+# stays BIOS (those disks were installed that way); the Linux images take
+# what their base boots with, vmtool's default unless
+# ICBFS_VM_LINUX_FIRMWARE names another (recorded when the images are made).
+vm_image_for() {
+  local fw="${ICBFS_VM_LINUX_FIRMWARE:-}"
+  case "$1" in
+  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-test.qcow2 4 2 $fw" ;;
+  icbfs-multi-*) echo "icbfs-multi.qcow2 1 1 $fw" ;;
+  icbfs-minio | icbfs-minio-*) echo "icbfs-minio.qcow2 2 1 $fw" ;;
+  icbfs-win11-test) echo "icbfs-win11-test.qcow2 8 4 bios" ;;
+  icbfs-winfsp-test) echo "icbfs-winfsp-test.qcow2 8 4 bios" ;;
+  *) return 1 ;;
+  esac
+}
+
+# vm_target_state <target>: prints running, "shut off" or missing (or
+# another state as the hypervisor names it). A host vmtool cannot reach
+# is a non-zero status and the line that says so.
+vm_target_state() {
+  local t="$1" info rc s
+  if vm_target_is_remote "$t"; then
+    info="$(VMTOOL_QUIET_NOT_FOUND=1 vmtool_json "$(vm_target_host "$t")" info "$t")"
+    rc=$?
+    if [ $rc = 3 ]; then echo missing; return 0; fi
+    [ $rc = 0 ] || return 1
+    s="$(jq -r '.state // empty' <<<"$info")"
+  else
+    virsh dominfo "$t" >/dev/null 2>&1 || { echo missing; return 0; }
+    s="$(virsh domstate "$t" 2>/dev/null)"
+  fi
+  case "$s" in
+  shutoff | "shut off") echo "shut off" ;;
+  *) echo "$s" ;;
+  esac
+}
+
+vm_target_start() {
+  if vm_target_is_remote "$1"; then
+    vmtool_json "$(vm_target_host "$1")" start "$1" >/dev/null
+  else
+    virsh start "$1" >/dev/null
+  fi
+}
+
+# vm_target_stop <target> [seconds] [command...]: asks the guest to shut
+# down and waits up to seconds (default 120) for it to be shut off. If it
+# is still running and a command is given, runs it (an in-guest shutdown)
+# and waits as long again.
+vm_target_stop() {
+  local t="$1" secs="${2:-120}" i state _try
+  shift 2 2>/dev/null || shift $#
+  if vm_target_is_remote "$t"; then
+    vmtool_json "$(vm_target_host "$t")" stop "$t" >/dev/null || return 1
+  else
+    virsh shutdown "$t" >/dev/null 2>&1
+  fi
+  for _try in first fallback; do
+    if [ "$_try" = fallback ]; then
+      [ $# -gt 0 ] || break
+      echo "$t is still running after an ACPI shutdown; shutting it down from inside" >&2
+      "$@" || true
+    fi
+    for ((i = 0; i < secs; i += 2)); do
+      state="$(vm_target_state "$t")" || return 1
+      [ "$state" = "shut off" ] && return 0
+      sleep 2
+    done
+  done
+  echo "$t did not shut off (it is ${state:-unknown})" >&2
+  return 1
+}
+
+# vm_target_screenshot <target> <file>: the guest's display into file on
+# this machine: vmtool screenshot for a remote guest, virsh for a local one.
+vm_target_screenshot() {
+  local t="$1" file="$2" bin
+  case "$file" in /*) ;; *) file="$PWD/$file" ;; esac
+  if vm_target_is_remote "$t"; then
+    bin="$(vmtool_bin)" || return 1
+    env -C "$VMTOOL_DIR" "$bin" screenshot "$t" "$file" >/dev/null
+  else
+    virsh screenshot "$t" "$file" >/dev/null
+  fi
+}
+
+# vm_ensure_target <target>: succeeds when the guest exists. A missing
+# remote guest is created from its store image (vm_image_for) with
+# --no-wait, which leaves it starting. A missing local one, and a missing
+# icbfs-win11-entra anywhere, is an error: the run path creates neither.
+vm_ensure_target() {
+  local t="$1" name state spec image mem cpus fw
+  name="$(vm_target_name "$t")"
+  state="$(vm_target_state "$t")" || return 1
+  [ "$state" != missing ] && return 0
+  if [ "$name" = "$VM_ENTRA" ]; then
+    echo "$t does not exist; $VM_ENTRA is never created by a script (windows/docs/joined-machine.md)" >&2
+    return 1
+  fi
+  if ! vm_target_is_remote "$t"; then
+    echo "$t is not defined in this machine's libvirt, and the run path does not create local guests (set ICBFS_VM_HOST, or name <host>/$name)" >&2
+    return 1
+  fi
+  spec="$(vm_image_for "$name")" || { echo "$t does not exist, and no store image is known for $name" >&2; return 1; }
+  read -r image mem cpus fw <<<"$spec"
+  echo "creating $t from $image" >&2
+  vmtool_json "$(vm_target_host "$t")" create "$t" "$image" --no-wait --pool "${ICBFS_VM_POOL:-nvme-thin}" \
+    --memory "$mem" --vcpus "$cpus" ${fw:+--firmware "$fw"} >/dev/null
+}
+
+# vm_target_delete <target>: a remote guest is vmtool delete; a local one
+# is virsh destroy and undefine (its disk is the caller's). Refuses
+# icbfs-win11-entra, local or remote, before doing anything.
+vm_target_delete() {
+  local t="$1"
+  if [ "$(vm_target_name "$t")" = "$VM_ENTRA" ]; then
+    echo "refusing to delete $VM_ENTRA: it is never deleted by a script (windows/docs/joined-machine.md)" >&2
+    return 1
+  fi
+  if vm_target_is_remote "$t"; then
+    vmtool_json "$(vm_target_host "$t")" delete "$t" >/dev/null
+  else
+    virsh destroy "$t" >/dev/null 2>&1 || true
+    virsh undefine "$t" --snapshots-metadata >/dev/null 2>&1 || true
+  fi
+}
+
+# vm_target_list <host> <prefix> [all]: names starting with prefix on that
+# host (empty, or jetfire: local virsh), running ones unless "all".
+vm_target_list() {
+  local host="$1" prefix="$2" which="${3:-running}" out
+  if [ -n "$host" ] && [ "$host" != "$VM_LOCAL_HOST" ]; then
+    out="$(vmtool_json "$host" list "$host")" || return 1
+    jq -r --arg p "$prefix" --arg w "$which" \
+      '.vms[]? | select(.name | startswith($p)) | select($w == "all" or .state == "running") | .name' <<<"$out"
+  elif [ "$which" = all ]; then
+    virsh list --all --name | grep "^$prefix" || true
+  else
+    virsh list --name | grep "^$prefix" || true
+  fi
 }
