@@ -1,0 +1,460 @@
+package metacopy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+
+	"github.com/resurgentech/icbfs/internal/objstore"
+)
+
+// Mode is what a read wants of the copy (section 16, "The three modes").
+type Mode int
+
+const (
+	// AlwaysCheck checks with the store whatever the mark: the mode of a
+	// call that names none.
+	AlwaysCheck Mode = iota
+	// IfConfirmed answers from the copy when the row is Confirmed, and
+	// checks it first otherwise.
+	IfConfirmed
+	// WhatYouHold answers from the copy whatever the mark, and never asks
+	// the store; not held is ErrNotHeld ("could not tell").
+	WhatYouHold
+)
+
+type modeKey struct{}
+
+// WithMode is ctx whose reads want m of the copy.
+func WithMode(ctx context.Context, m Mode) context.Context {
+	return context.WithValue(ctx, modeKey{}, m)
+}
+
+// ModeOf is ctx's mode: AlwaysCheck when it names none.
+func ModeOf(ctx context.Context) Mode {
+	m, _ := ctx.Value(modeKey{}).(Mode)
+	return m
+}
+
+// ErrNotHeld is a "what you hold" read of an object the copy doesn't hold,
+// or a copy that turned itself off: "could not tell", never "not there"
+// (MC-14, MC-8).
+var ErrNotHeld = errors.New("metacopy: not held in the local copy (could not tell)")
+
+// Store is the store under a filesystem with its copy: every read of the
+// present passes it. A nil Copy is Off (MC-1): every call goes to the
+// store as it is.
+type Store struct {
+	objstore.Store
+	Copy *Copy
+}
+
+// isMetadata says a read's body may be kept: a block (marked
+// CacheContent), a .metadata, a dates record, an origin record, a record
+// beside the tree. A file's content never.
+func isMetadata(ctx context.Context, key string) bool {
+	return objstore.CachingContent(ctx) ||
+		strings.HasSuffix(key, ".metadata") ||
+		strings.HasSuffix(key, objstore.VersionSuffix) ||
+		strings.Contains(key, "-origin-") ||
+		strings.Contains(key, "-app-")
+}
+
+func rowOf(o *objstore.Object) Row {
+	return Row{Key: o.Key, VersionID: o.VersionID, ETag: o.ETag, Size: o.Size, LastModified: o.LastModified, Metadata: o.Metadata}
+}
+
+func (r Row) object() *objstore.Object {
+	return &objstore.Object{Key: r.Key, VersionID: r.VersionID, ETag: r.ETag, Size: r.Size, LastModified: r.LastModified, Metadata: r.Metadata}
+}
+
+func (r Row) reader() io.ReadCloser { return io.NopCloser(bytes.NewReader(r.Body)) }
+
+// begin takes key's row and sequence number for a read.
+func (s *Store) begin(key string) (Row, bool, uint64, bool) {
+	c := s.Copy
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.off {
+		return Row{}, false, 0, false
+	}
+	r, ok := c.get(key)
+	return r, ok, c.seqOf(key), true
+}
+
+func (s *Store) keep(r Row, seq uint64) {
+	c := s.Copy
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.put(r, c.seqOf(r.Key) == seq) // overtaken by a forget or a write: not Confirmed (MC-32)
+}
+
+// notConfirmed leaves key's row Not confirmed without moving its
+// sequence number (MC-15).
+func (s *Store) notConfirmed(key string) {
+	c := s.Copy
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.off || c.db == nil {
+		return
+	}
+	if _, err := c.db.Exec(`UPDATE rows SET term=0 WHERE key=?`, key); err != nil {
+		c.fail(err)
+	}
+}
+
+// readBody reads body whole when it is small enough to keep, and hands
+// the caller what it read either way.
+func (s *Store) readBody(body io.ReadCloser, o *objstore.Object) (io.ReadCloser, []byte, bool, error) {
+	if o.Size > s.Copy.opts.BodyLimit {
+		return body, nil, false, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(body, s.Copy.opts.BodyLimit+1))
+	body.Close()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if int64(len(b)) > s.Copy.opts.BodyLimit {
+		return io.NopCloser(bytes.NewReader(b)), nil, false, nil
+	}
+	return io.NopCloser(bytes.NewReader(b)), b, true, nil
+}
+
+func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, *objstore.Object, error) {
+	if s.Copy == nil {
+		return s.Store.Get(ctx, key)
+	}
+	r, held, seq, on := s.begin(key)
+	if !isMetadata(ctx, key) && !(held && r.HasBody) {
+		return s.Store.Get(ctx, key) // a file's content: never kept
+	}
+	if !on {
+		if ModeOf(ctx) == WhatYouHold {
+			return nil, nil, ErrNotHeld
+		}
+		return s.Store.Get(ctx, key)
+	}
+	mode := ModeOf(ctx)
+	switch {
+	case mode == WhatYouHold:
+		if !held || (!r.Gone && !r.HasBody) {
+			return nil, nil, ErrNotHeld
+		}
+		if r.Gone {
+			return nil, nil, objstore.ErrNotFound
+		}
+		return r.reader(), r.object(), nil
+	case mode == IfConfirmed && held && r.Confirmed && r.Gone:
+		return nil, nil, objstore.ErrNotFound
+	case mode == IfConfirmed && held && r.Confirmed && r.HasBody:
+		return r.reader(), r.object(), nil
+	}
+	if held && !r.Gone && r.HasBody && r.ETag != "" {
+		// MC-11, MC-13: one request, "only if it is no longer this version".
+		body, o, changed, err := s.Store.GetIfChanged(ctx, key, r.ETag)
+		switch {
+		case objstore.IsNotFound(err):
+			s.keep(Row{Key: key, Gone: true}, seq)
+			return nil, nil, err
+		case err != nil:
+			s.notConfirmed(key) // MC-15
+			return nil, nil, err
+		case !changed:
+			s.keep(r, seq)
+			return r.reader(), r.object(), nil
+		}
+		if r.Confirmed {
+			s.Copy.wrongMark(key) // MC-38
+		}
+		return s.keepBody(key, body, o, seq)
+	}
+	body, o, err := s.Store.Get(ctx, key)
+	switch {
+	case objstore.IsNotFound(err):
+		s.keep(Row{Key: key, Gone: true}, seq) // MC-16
+		return nil, nil, err
+	case err != nil:
+		if held {
+			s.notConfirmed(key)
+		}
+		return nil, nil, err
+	}
+	return s.keepBody(key, body, o, seq)
+}
+
+func (s *Store) keepBody(key string, body io.ReadCloser, o *objstore.Object, seq uint64) (io.ReadCloser, *objstore.Object, error) {
+	out, b, ok, err := s.readBody(body, o)
+	if err != nil {
+		s.notConfirmed(key)
+		return nil, nil, err
+	}
+	row := rowOf(o)
+	row.Key = key
+	row.Body, row.HasBody = b, ok
+	s.keep(row, seq)
+	return out, o, nil
+}
+
+// Head is the object's facts (MC-17): from the copy when the mode allows,
+// otherwise one request, kept. A file's content is never kept, only its
+// facts.
+func (s *Store) Head(ctx context.Context, key string) (*objstore.Object, error) {
+	if s.Copy == nil {
+		return s.Store.Head(ctx, key)
+	}
+	r, held, seq, on := s.begin(key)
+	mode := ModeOf(ctx)
+	if !on {
+		if mode == WhatYouHold {
+			return nil, ErrNotHeld
+		}
+		return s.Store.Head(ctx, key)
+	}
+	switch {
+	case mode == WhatYouHold && !held:
+		return nil, ErrNotHeld
+	case mode == WhatYouHold, mode == IfConfirmed && held && r.Confirmed:
+		if r.Gone {
+			return nil, objstore.ErrNotFound
+		}
+		return r.object(), nil
+	}
+	o, err := s.Store.Head(ctx, key)
+	switch {
+	case objstore.IsNotFound(err):
+		s.keep(Row{Key: key, Gone: true}, seq)
+		return nil, err
+	case err != nil:
+		if held {
+			s.notConfirmed(key)
+		}
+		return nil, err
+	}
+	row := rowOf(o)
+	row.Key = key
+	if held && r.HasBody && r.ETag == o.ETag && r.VersionID == o.VersionID {
+		row.Body, row.HasBody = r.Body, true
+	}
+	s.keep(row, seq)
+	return o, nil
+}
+
+// GetIfChanged is the filesystem's own check of a folder (Revalidate):
+// answered from the copy when the row is Confirmed at etag and the mode
+// allows; otherwise sent, and its answer kept.
+func (s *Store) GetIfChanged(ctx context.Context, key, etag string) (io.ReadCloser, *objstore.Object, bool, error) {
+	if s.Copy == nil {
+		return s.Store.GetIfChanged(ctx, key, etag)
+	}
+	r, held, seq, on := s.begin(key)
+	if !isMetadata(ctx, key) && !(held && r.HasBody) {
+		// A folder's check (Revalidate) is not marked: a key whose body
+		// the copy holds is metadata, since only metadata is kept.
+		return s.Store.GetIfChanged(ctx, key, etag)
+	}
+	mode := ModeOf(ctx)
+	if on && held && !r.Gone && r.ETag == etag && (mode == WhatYouHold || mode == IfConfirmed && r.Confirmed) {
+		return nil, nil, false, nil
+	}
+	if !on {
+		return s.Store.GetIfChanged(ctx, key, etag)
+	}
+	body, o, changed, err := s.Store.GetIfChanged(ctx, key, etag)
+	switch {
+	case objstore.IsNotFound(err):
+		s.keep(Row{Key: key, Gone: true}, seq)
+		return nil, nil, false, err
+	case err != nil:
+		if held {
+			s.notConfirmed(key)
+		}
+		return nil, nil, false, err
+	case !changed:
+		if held && r.ETag == etag {
+			s.keep(r, seq)
+		}
+		return nil, nil, false, nil
+	}
+	out, o, err := s.keepBody(key, body, o, seq)
+	return out, o, true, err
+}
+
+// startWrite notes key In flight (MC-21): its row Not confirmed and its
+// sequence number moved, before the request.
+func (s *Store) startWrite(key string) uint64 {
+	c := s.Copy
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.get(key); ok && r.Confirmed {
+		c.wasConfirmed[key]++
+	}
+	c.inFlight[key]++
+	c.markNotConfirmed(key)
+	return c.seqOf(key)
+}
+
+// endWrite keeps the store's answer to a write (MC-21), or leaves the row
+// Not confirmed (MC-22, MC-23). A panic of the store's call goes on.
+func (s *Store) endWrite(key string, seq uint64, row *Row, err *error) {
+	r := recover()
+	c := s.Copy
+	c.mu.Lock()
+	c.inFlight[key]--
+	if c.inFlight[key] <= 0 {
+		delete(c.inFlight, key)
+	}
+	wasConfirmed := c.wasConfirmed[key] > 0
+	if wasConfirmed {
+		c.wasConfirmed[key]--
+		if c.wasConfirmed[key] == 0 {
+			delete(c.wasConfirmed, key)
+		}
+	}
+	if r == nil && wasConfirmed && objstore.IsPreconditionFailed(*err) {
+		defer c.wrongMark(key) // MC-22, MC-38: after mu is let go
+	}
+	if r == nil && *err == nil && row != nil {
+		c.put(*row, c.seqOf(key) == seq)
+	}
+	c.mu.Unlock()
+	if r != nil {
+		panic(r)
+	}
+}
+
+// capture is a body read as it is sent, kept when small metadata.
+type capture struct {
+	r     io.Reader
+	buf   bytes.Buffer
+	limit int64
+	over  bool
+}
+
+func (c *capture) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if !c.over {
+		if int64(c.buf.Len()+n) > c.limit {
+			c.over = true
+			c.buf.Reset()
+		} else {
+			c.buf.Write(p[:n])
+		}
+	}
+	return n, err
+}
+
+func (s *Store) written(ctx context.Context, key string, o *objstore.Object, cap *capture) *Row {
+	if o == nil {
+		return nil
+	}
+	row := rowOf(o)
+	row.Key = key
+	if cap != nil && !cap.over && isMetadata(ctx, key) {
+		row.Body, row.HasBody = cap.buf.Bytes(), true
+	}
+	return &row
+}
+
+func (s *Store) Put(ctx context.Context, key string, body io.Reader, md map[string]string, ifMatch string) (o *objstore.Object, err error) {
+	if s.Copy == nil {
+		return s.Store.Put(ctx, key, body, md, ifMatch)
+	}
+	var row *Row
+	seq := s.startWrite(key)
+	defer func() { s.endWrite(key, seq, row, &err) }()
+	cap := &capture{r: body, limit: s.Copy.opts.BodyLimit}
+	o, err = s.Store.Put(ctx, key, cap, md, ifMatch)
+	row = s.written(ctx, key, withMD(o, md), cap)
+	return o, err
+}
+
+func (s *Store) PutIfAbsent(ctx context.Context, key string, body io.Reader, md map[string]string) (o *objstore.Object, err error) {
+	if s.Copy == nil {
+		return s.Store.PutIfAbsent(ctx, key, body, md)
+	}
+	var row *Row
+	seq := s.startWrite(key)
+	defer func() { s.endWrite(key, seq, row, &err) }()
+	cap := &capture{r: body, limit: s.Copy.opts.BodyLimit}
+	o, err = s.Store.PutIfAbsent(ctx, key, cap, md)
+	row = s.written(ctx, key, withMD(o, md), cap)
+	return o, err
+}
+
+func (s *Store) PutParts(ctx context.Context, key string, parts []objstore.Part, md map[string]string, ifMatch string) (o *objstore.Object, err error) {
+	if s.Copy == nil {
+		return s.Store.PutParts(ctx, key, parts, md, ifMatch)
+	}
+	var row *Row
+	seq := s.startWrite(key)
+	defer func() { s.endWrite(key, seq, row, &err) }()
+	o, err = s.Store.PutParts(ctx, key, parts, md, ifMatch)
+	row = s.written(ctx, key, withMD(o, md), nil) // facts only: parts are content
+	return o, err
+}
+
+func (s *Store) Delete(ctx context.Context, key string) (err error) {
+	if s.Copy == nil {
+		return s.Store.Delete(ctx, key)
+	}
+	row := &Row{Key: key, Gone: true}
+	seq := s.startWrite(key)
+	defer func() { s.endWrite(key, seq, row, &err) }()
+	return s.Store.Delete(ctx, key)
+}
+
+// Undelete leaves the row Not confirmed: the version made current again
+// is not in the store's answer.
+func (s *Store) Undelete(ctx context.Context, key string) (err error) {
+	if s.Copy == nil {
+		return s.Store.Undelete(ctx, key)
+	}
+	seq := s.startWrite(key)
+	defer func() { s.endWrite(key, seq, nil, &err) }()
+	return s.Store.Undelete(ctx, key)
+}
+
+func (s *Store) Erase(ctx context.Context, key, versionID string) error {
+	err := s.Store.Erase(ctx, key, versionID)
+	if s.Copy != nil {
+		s.Copy.erase(key, false) // MC-25: whatever the outcome, the row goes
+	}
+	return err
+}
+
+func (s *Store) EraseAll(ctx context.Context, prefix string) error {
+	err := s.Store.EraseAll(ctx, prefix)
+	if s.Copy != nil {
+		s.Copy.erase(prefix, true)
+	}
+	return err
+}
+
+func withMD(o *objstore.Object, md map[string]string) *objstore.Object {
+	if o == nil || o.Metadata != nil {
+		return o
+	}
+	c := *o
+	c.Metadata = md
+	return &c
+}
+
+func encodeMD(md map[string]string) string {
+	if len(md) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(md)
+	return string(b)
+}
+
+func decodeMD(s string) map[string]string {
+	if s == "" {
+		return nil
+	}
+	var md map[string]string
+	json.Unmarshal([]byte(s), &md)
+	return md
+}

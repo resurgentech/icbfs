@@ -17,6 +17,7 @@ import (
 
 	"github.com/resurgentech/icbfs/internal/block"
 	"github.com/resurgentech/icbfs/internal/icbfs"
+	"github.com/resurgentech/icbfs/internal/metacopy"
 	"github.com/resurgentech/icbfs/internal/objstore"
 	"github.com/resurgentech/icbfs/pkg/drive"
 	"github.com/resurgentech/icbfs/pkg/readcache"
@@ -121,6 +122,11 @@ type Config struct {
 	// mirror daemon puts its records of the write on disk there (interloc
 	// docs/STATES.md IX-24). Nil: nothing is run.
 	BeforeWrite func(ctx context.Context) error
+	// Copy, if its Dir is set, is the local copy of the filesystem's
+	// metadata (T106, interloc's docs/STATES.md section 16). With no Dir,
+	// the default, core works as it did before it: no file, no row, the
+	// same requests (MC-1).
+	Copy CopyConfig
 }
 
 // DefaultSearchBudget is the search budget for a drive that answers
@@ -156,6 +162,9 @@ type Drive struct {
 	searches atomic.Int64
 	dirs     *dirCache
 	past     pastMarker
+	// copy is the local copy of the filesystem's metadata, nil when Off
+	// or refused (MC-1, MC-6).
+	copy *metacopy.Copy
 }
 
 var _ drive.Drive = (*Drive)(nil)
@@ -163,16 +172,25 @@ var _ drive.Drive = (*Drive)(nil)
 // New attaches to the filesystem and finds the drive's root directory.
 func New(ctx context.Context, cfg Config) (*Drive, error) {
 	dirs := newDirCache(cfg.TrustFor, cfg.DirCacheBytes)
-	fsys := icbfs.New(&noteWrites{Store: &dropOnWrite{Store: cfg.Store, dirs: dirs}, before: cfg.BeforeWrite}, cfg.Filesystem)
+	// The copy sits under the directory cache and the write notes, so
+	// every read of the present passes it (section 16, "Where it sits").
+	under := &metacopy.Store{Store: cfg.Store}
+	fsys := icbfs.New(&noteWrites{Store: &dropOnWrite{Store: under, dirs: dirs}, before: cfg.BeforeWrite}, cfg.Filesystem)
 	if err := fsys.Attach(ctx); err != nil {
 		fsys.Close()
 		return nil, mapErr(err)
 	}
+	mc, err := openCopy(cfg.Copy, fsys.RootKey())
+	if err != nil {
+		fsys.Close()
+		return nil, err
+	}
+	under.Copy = mc
 	fsys.EnableLocking(!cfg.NoLocking)
 	if cfg.ReadCache != nil {
 		fsys.SetReadCache(cfg.ReadCache)
 	}
-	d := &Drive{cfg: cfg, fs: fsys, windows: fsys.PrimaryWindows(), dirs: dirs}
+	d := &Drive{cfg: cfg, fs: fsys, windows: fsys.PrimaryWindows(), dirs: dirs, copy: mc}
 	d.root = cleanPath(cfg.Root)
 	d.views.d = d
 	d.past.mark = d.views.markPast
@@ -182,10 +200,12 @@ func New(ctx context.Context, cfg Config) (*Drive, error) {
 		e, _, err := d.lookup(ctx, fsys, key, part)
 		if err != nil {
 			fsys.Close()
+			d.closeCopy()
 			return nil, fmt.Errorf("drive root %s: %w", cfg.Root, mapErr(err))
 		}
 		if e.Type != icbfs.TypeDir {
 			fsys.Close()
+			d.closeCopy()
 			return nil, fmt.Errorf("drive root %s: %w", cfg.Root, drive.ErrNotDir)
 		}
 		key = e.UUID
@@ -211,6 +231,7 @@ func (d *Drive) Close() {
 	d.idPaths.reset()
 	d.stopped.reset()
 	d.fs.Close()
+	d.closeCopy()
 }
 
 // FlushPastMark sends a past-changed mark the drive has put off

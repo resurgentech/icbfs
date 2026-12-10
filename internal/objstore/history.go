@@ -553,6 +553,10 @@ func CacheContent(ctx context.Context) context.Context {
 	return context.WithValue(ctx, cacheContentKey{}, true)
 }
 
+// CachingContent reports whether ctx is marked CacheContent: its reads
+// are metadata, never file data (the local copy keeps their bodies).
+func CachingContent(ctx context.Context) bool { return cachingContent(ctx) }
+
 func cachingContent(ctx context.Context) bool {
 	v, _ := ctx.Value(cacheContentKey{}).(bool)
 	return v
