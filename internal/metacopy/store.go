@@ -157,6 +157,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, *objstore.O
 		body, o, changed, err := s.Store.GetIfChanged(ctx, key, r.ETag)
 		switch {
 		case objstore.IsNotFound(err):
+			s.markIfGone(key, r, held) // MC-38 (T106-1d)
 			s.keep(Row{Key: key, Gone: true}, seq)
 			return nil, nil, err
 		case err != nil:
@@ -174,6 +175,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, *objstore.O
 	body, o, err := s.Store.Get(ctx, key)
 	switch {
 	case objstore.IsNotFound(err):
+		s.markIfGone(key, r, held)             // MC-38 (T106-1d)
 		s.keep(Row{Key: key, Gone: true}, seq) // MC-16
 		return nil, nil, err
 	case err != nil:
@@ -225,6 +227,7 @@ func (s *Store) Head(ctx context.Context, key string) (*objstore.Object, error) 
 	o, err := s.Store.Head(ctx, key)
 	switch {
 	case objstore.IsNotFound(err):
+		s.markIfGone(key, r, held) // MC-38 (T106-1d)
 		s.keep(Row{Key: key, Gone: true}, seq)
 		return nil, err
 	case err != nil:
@@ -232,6 +235,9 @@ func (s *Store) Head(ctx context.Context, key string) (*objstore.Object, error) 
 			s.notConfirmed(key)
 		}
 		return nil, err
+	}
+	if held && r.Confirmed && (r.Gone || r.ETag != o.ETag || r.VersionID != o.VersionID) {
+		s.Copy.wrongMark(key) // MC-38 (T106-1d)
 	}
 	row := rowOf(o)
 	row.Key = key
@@ -265,6 +271,7 @@ func (s *Store) GetIfChanged(ctx context.Context, key, etag string) (io.ReadClos
 	body, o, changed, err := s.Store.GetIfChanged(ctx, key, etag)
 	switch {
 	case objstore.IsNotFound(err):
+		s.markIfGone(key, r, held) // MC-38 (T106-1d)
 		s.keep(Row{Key: key, Gone: true}, seq)
 		return nil, nil, false, err
 	case err != nil:
@@ -277,6 +284,9 @@ func (s *Store) GetIfChanged(ctx context.Context, key, etag string) (io.ReadClos
 			s.keep(r, seq)
 		}
 		return nil, nil, false, nil
+	}
+	if held && r.Confirmed {
+		s.Copy.wrongMark(key) // MC-38 (T106-1d)
 	}
 	out, o, err := s.keepBody(key, body, o, seq)
 	return out, o, true, err

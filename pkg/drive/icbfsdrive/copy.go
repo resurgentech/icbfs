@@ -62,11 +62,15 @@ func openCopy(cfg CopyConfig, rootKey string) (*metacopy.Copy, error) {
 	if errors.Is(err, metacopy.ErrRefused) {
 		return nil, nil
 	}
+	if err == nil {
+		watchWrongMarks(c) // T106-1d, MC-38
+	}
 	return c, err
 }
 
 func (d *Drive) closeCopy() {
 	if d.copy != nil {
+		unwatchWrongMarks(d.copy, d) // T106-1d, MC-38
 		d.copy.Close()
 		d.copy = nil
 	}
@@ -80,5 +84,6 @@ func (d *Drive) RemoveCopy() error {
 	}
 	c := d.copy
 	d.copy = nil
+	unwatchWrongMarks(c, d) // T106-1d, MC-38
 	return c.Remove()
 }

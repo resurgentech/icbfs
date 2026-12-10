@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/resurgentech/icbfs/internal/objstore"
@@ -164,12 +163,12 @@ func TestMC05_OneCopyPerProcess(t *testing.T) {
 
 func TestMC06_SecondProcessRefused(t *testing.T) {
 	dir := t.TempDir()
-	// Another process's lock: flock on a separate open of the lock file
-	// conflicts as another process's would.
+	// Another process's lock: a lock (flock, or LockFileEx on Windows) on
+	// a separate open of the lock file conflicts as another process's would.
 	os.MkdirAll(dir, 0o700)
 	f, _ := os.OpenFile(FileName(dir, stampA)+".lock", os.O_RDWR|os.O_CREATE, 0o600)
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := tryLock(f); err != nil {
 		t.Fatal(err)
 	}
 	var told []string

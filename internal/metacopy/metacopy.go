@@ -152,7 +152,7 @@ func Open(dir string, s Stamp, opts Options) (*Copy, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := tryLock(lock); err != nil {
 		lock.Close()
 		if opts.Notify != nil {
 			opts.Notify("the local copy " + path + " is held by another process: working without it")
@@ -180,7 +180,7 @@ func Open(dir string, s Stamp, opts Options) (*Copy, error) {
 }
 
 func unlock(f *os.File) {
-	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	unlockFile(f)
 	f.Close()
 }
 
