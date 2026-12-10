@@ -86,7 +86,7 @@ func TestMC33_BulkConfirmByListing(t *testing.T) {
 	}
 	wg.Wait()
 	heldNotConfirmed(t, c, s, "fs1-a.metadata", "fs1-b.metadata", "fs1-c.metadata", "fs2-x.metadata")
-	m.set("fs1-b.metadata", []byte("v2, another writer")) // differs
+	m.set("fs1-b.metadata", []byte("v2, another writer"))        // differs
 	if err := m.Store.Delete(bg, "fs1-c.metadata"); err != nil { // not listed
 		t.Fatal(err)
 	}
