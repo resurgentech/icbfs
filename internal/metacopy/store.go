@@ -325,35 +325,42 @@ func (s *Store) endWrite(key string, seq uint64, row *Row, err *error) {
 	}
 }
 
-// capture is a body read as it is sent, kept when small metadata.
-type capture struct {
-	r     io.Reader
-	buf   bytes.Buffer
-	limit int64
-	over  bool
-}
-
-func (c *capture) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	if !c.over {
-		if int64(c.buf.Len()+n) > c.limit {
-			c.over = true
-			c.buf.Reset()
-		} else {
-			c.buf.Write(p[:n])
+// sendable is the body to send for a write of key and, when it is small
+// metadata, its bytes to keep (MC-21). A body that may be kept is read
+// first, up to the limit, and sent from memory: the store gets a body it
+// can seek (S3 computes the payload's hash and sends a retry from the
+// start; a reader that copied as it was read would hide Seek and keep a
+// retried body twice). A file's content passes as the caller gave it.
+func (s *Store) sendable(ctx context.Context, key string, body io.Reader) (io.Reader, []byte, bool, error) {
+	if body == nil || !isMetadata(ctx, key) {
+		return body, nil, false, nil
+	}
+	limit := s.Copy.opts.BodyLimit
+	buf, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if int64(len(buf)) <= limit {
+		return bytes.NewReader(buf), buf, true, nil
+	}
+	// Over the limit: not kept. Back to where the body stood when it can
+	// seek; otherwise what was read, then the rest.
+	if sk, ok := body.(io.Seeker); ok {
+		if _, err := sk.Seek(-int64(len(buf)), io.SeekCurrent); err == nil {
+			return body, nil, false, nil
 		}
 	}
-	return n, err
+	return io.MultiReader(bytes.NewReader(buf), body), nil, false, nil
 }
 
-func (s *Store) written(ctx context.Context, key string, o *objstore.Object, cap *capture) *Row {
+func (s *Store) written(key string, o *objstore.Object, kept []byte, has bool) *Row {
 	if o == nil {
 		return nil
 	}
 	row := rowOf(o)
 	row.Key = key
-	if cap != nil && !cap.over && isMetadata(ctx, key) {
-		row.Body, row.HasBody = cap.buf.Bytes(), true
+	if has {
+		row.Body, row.HasBody = kept, true
 	}
 	return &row
 }
@@ -365,9 +372,12 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, md map[stri
 	var row *Row
 	seq := s.startWrite(key)
 	defer func() { s.endWrite(key, seq, row, &err) }()
-	cap := &capture{r: body, limit: s.Copy.opts.BodyLimit}
-	o, err = s.Store.Put(ctx, key, cap, md, ifMatch)
-	row = s.written(ctx, key, withMD(o, md), cap)
+	send, kept, has, err := s.sendable(ctx, key, body)
+	if err != nil {
+		return nil, err
+	}
+	o, err = s.Store.Put(ctx, key, send, md, ifMatch)
+	row = s.written(key, withMD(o, md), kept, has)
 	return o, err
 }
 
@@ -378,9 +388,12 @@ func (s *Store) PutIfAbsent(ctx context.Context, key string, body io.Reader, md 
 	var row *Row
 	seq := s.startWrite(key)
 	defer func() { s.endWrite(key, seq, row, &err) }()
-	cap := &capture{r: body, limit: s.Copy.opts.BodyLimit}
-	o, err = s.Store.PutIfAbsent(ctx, key, cap, md)
-	row = s.written(ctx, key, withMD(o, md), cap)
+	send, kept, has, err := s.sendable(ctx, key, body)
+	if err != nil {
+		return nil, err
+	}
+	o, err = s.Store.PutIfAbsent(ctx, key, send, md)
+	row = s.written(key, withMD(o, md), kept, has)
 	return o, err
 }
 
@@ -392,7 +405,7 @@ func (s *Store) PutParts(ctx context.Context, key string, parts []objstore.Part,
 	seq := s.startWrite(key)
 	defer func() { s.endWrite(key, seq, row, &err) }()
 	o, err = s.Store.PutParts(ctx, key, parts, md, ifMatch)
-	row = s.written(ctx, key, withMD(o, md), nil) // facts only: parts are content
+	row = s.written(key, withMD(o, md), nil, false) // facts only: parts are content
 	return o, err
 }
 
