@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/resurgentech/icbfs/internal/icbfs"
+	"github.com/resurgentech/icbfs/internal/metacopy"
 	"github.com/resurgentech/icbfs/internal/objstore"
 	"github.com/resurgentech/icbfs/pkg/drive"
 )
@@ -269,6 +270,11 @@ func (d *Drive) dirAttr(ctx context.Context, fsys *icbfs.Filesystem, key string)
 	if err != nil {
 		d.dirs.drop(key)
 		return icbfs.Attr{}, err
+	}
+	// "What you hold" never asked the store (MC-14): what it read is the copy's
+	// word, not a check, so nothing is recorded as checked.
+	if metacopy.ModeOf(ctx) == metacopy.WhatYouHold {
+		return attr, nil
 	}
 	// Noted as the unit's only if its mark did not move while the folder
 	// was checked (a write or a failed request of the unit meanwhile), and
