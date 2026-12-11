@@ -222,8 +222,8 @@ func (c *Copy) markPage(res *BulkResult, snap seqSnap, prefix, lower, upper stri
 			res.Confirmed++
 			continue
 		}
-		if _, err := c.db.Exec(`UPDATE rows SET term=0 WHERE key=?`, k); err != nil {
-			c.fail(err)
+		if err := c.lowerRow(k); err != nil {
+			c.failLowering(err)
 			c.db.Exec(`ROLLBACK`)
 			return err
 		}

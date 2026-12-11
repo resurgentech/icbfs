@@ -101,6 +101,9 @@ type Copy struct {
 
 	// failRow, in tests, fails the next row writes as a full disk would.
 	failRow func(key string) error
+	// failLower, in tests, fails the writes that lower a mark (a row's
+	// term, or the file's: key ""), as a full disk would.
+	failLower func(key string) error
 }
 
 var (
@@ -310,11 +313,34 @@ func (c *Copy) fail(err error) {
 	c.tell("off", "the local copy "+c.path+" turned itself off: "+err.Error())
 }
 
+// failLowering turns the copy off for this open whatever the error, a full
+// disk included: a mark that could not be lowered must not leave a row
+// Confirmed, and with the copy off no row is held (MC-8). Only a row being
+// newly kept may be skipped on a full disk (MC-9). Called with mu held.
+func (c *Copy) failLowering(err error) {
+	if c.off {
+		return
+	}
+	c.off = true
+	c.tell("off", "the local copy "+c.path+" turned itself off, a mark could not be lowered: "+err.Error())
+}
+
 func isDiskFull(err error) bool {
 	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, errDiskFull) || sqliteFull(err)
 }
 
 var errDiskFull = errors.New("disk full")
+
+// lowerRow lowers key's row's mark. Called with mu held.
+func (c *Copy) lowerRow(key string) error {
+	if c.failLower != nil {
+		if err := c.failLower(key); err != nil {
+			return err
+		}
+	}
+	_, err := c.db.Exec(`UPDATE rows SET term=0 WHERE key=?`, key)
+	return err
+}
 
 // get reads key's row. ok is false when it isn't held, or the copy is
 // off. Called with mu held.
@@ -385,7 +411,9 @@ func (c *Copy) put(r Row, confirmed bool) {
 			// MC-9: not kept; the row, if any, Not confirmed.
 			c.failures++
 			c.tell("full", "the local copy "+c.path+" could not keep a row: "+err.Error())
-			c.db.Exec(`UPDATE rows SET term=0 WHERE key=?`, r.Key)
+			if err := c.lowerRow(r.Key); err != nil {
+				c.failLowering(err) // the old row must not stay Confirmed
+			}
 			return
 		}
 		c.fail(err)
@@ -407,8 +435,8 @@ func (c *Copy) markNotConfirmed(keys ...string) {
 		if c.off || c.db == nil {
 			continue
 		}
-		if _, err := c.db.Exec(`UPDATE rows SET term=0 WHERE key=?`, k); err != nil {
-			c.fail(err)
+		if err := c.lowerRow(k); err != nil {
+			c.failLowering(err)
 		}
 	}
 }
@@ -425,8 +453,15 @@ func (c *Copy) MoveTerm() error {
 	if c.off || c.db == nil {
 		return nil
 	}
-	if _, err := c.db.Exec(`UPDATE meta SET v=? WHERE k='term'`, fmt.Sprint(c.term+1)); err != nil {
-		c.fail(err)
+	var err error
+	if c.failLower != nil {
+		err = c.failLower("")
+	}
+	if err == nil {
+		_, err = c.db.Exec(`UPDATE meta SET v=? WHERE k='term'`, fmt.Sprint(c.term+1))
+	}
+	if err != nil {
+		c.failLowering(err)
 		return err
 	}
 	c.term++

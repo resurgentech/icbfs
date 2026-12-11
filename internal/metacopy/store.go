@@ -104,8 +104,8 @@ func (s *Store) notConfirmed(key string) {
 	if c.off || c.db == nil {
 		return
 	}
-	if _, err := c.db.Exec(`UPDATE rows SET term=0 WHERE key=?`, key); err != nil {
-		c.fail(err)
+	if err := c.lowerRow(key); err != nil {
+		c.failLowering(err)
 	}
 }
 
