@@ -1,7 +1,9 @@
 #!/bin/bash
 # Installs Go, WinFsp and winfsp-tests on a VM create-vm.sh made
 # (setup-vm.ps1), restarts sshd so new SSH sessions see the new Path, and
-# checks each is there. Then take the clean-base snapshot (README.md).
+# checks each is there. Then, for a guest in your own libvirt, take the
+# clean-base snapshot (README.md); a vmtool clone's way back is delete and
+# create again.
 #
 #   ./setup-vm.sh [ip]     (default: the VM's address)
 set -euo pipefail

@@ -363,16 +363,40 @@ multi-machine set, both winfsp-tests runs and the sync test: not the
 large-file test, xfstests (most of a day), the single-machine Connectathon
 run (`test/linux/run-cthon.sh`), or the metadata copies.
 
-The VMs, and how to set them up, are described in
+The VMs are guests on a lab host (a veritech), described in
 [test/linux](../test/linux/README.md) and
-[test/windows](../test/windows/README.md). Every VM run starts its own
-MinIO on the host (`test/minio/with-minio.sh`) and removes it afterwards,
-however the run ends, so Linux and Windows runs can go at the same time.
-For a MinIO to use by hand:
+[test/windows](../test/windows/README.md). In short:
+
+- A VM is a target (`test/vm/target.sh`): `<host>/<name>` through
+  `$VMTOOL_DIR/vmtool`, or a bare name, which `ICBFS_VM_HOST` puts on
+  that host (unset: this machine's own libvirt).
+- The scripts do not claim the host: claim it and wait until it is
+  usable first; they say so when vmtool cannot reach it.
+- A missing guest is created from its store image as a thin clone:
+  `vmtool create --no-wait --pool ${ICBFS_VM_POOL:-nvme-thin}`, with no
+  `--disk-size`. The images are `icbfs-fuse-test.qcow2`,
+  `icbfs-multi.qcow2`, `icbfs-minio.qcow2` (Linux, vmtool's default
+  firmware), and `icbfs-win11-test.qcow2` and `icbfs-winfsp-test.qcow2`
+  (`--firmware bios`). Its way back is delete and create again.
+- SSH is the key already in the guest (`ICBFS_VM_SSH_KEY`, default
+  `~/.ssh/id_ed25519`) through `vmtool tunnel` as the ProxyCommand; a
+  screenshot is `vmtool screenshot`.
+
+Every VM run makes a bucket of its own on the MinIO guest
+(`test/minio/with-minio.sh`) and deletes it afterwards, however the run
+ends, so Linux and Windows runs can go at the same time. The guest is
+`ICBFS_MINIO_VM`, by default `$ICBFS_VM_HOST/icbfs-minio`, created from
+`icbfs-minio.qcow2` when missing and started when shut off; it outlives
+the run, and each run sets its clock to this machine's. A run has two
+endpoints: `ICBFS_MINIO_ENDPOINT` is this machine's end of an `ssh -N -L`
+forward through the vmtool tunnel to the guest's `127.0.0.1:9000`, and
+`ICBFS_MINIO_VM_ENDPOINT` is the guest's own address (`http://<ip>:9000`),
+which the test guests on the same host use. The Go tests do not use it
+(above). For a bucket to use by hand:
 
 ```
 eval "$(test/minio/up.sh)"     # prints ICBFS_MINIO_ENDPOINT, _VM_ENDPOINT, _BUCKET, _ACCESS_KEY, _SECRET_KEY
-test/minio/down.sh             # remove it; --all removes any left behind
+test/minio/down.sh             # delete the bucket and stop the forward; the guest stays
 ```
 
 ## Known issues
