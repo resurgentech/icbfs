@@ -31,6 +31,9 @@ var ErrBulkNoTags = metacopy.ErrNoTags
 // thousand objects. With no copy (Off, refused, or turned itself off) it
 // is ErrCopyNotHeld and sends nothing.
 func (d *Drive) ConfirmAll(ctx context.Context) (BulkConfirmResult, error) {
+	if d.CopyDiskFull() {
+		return BulkConfirmResult{}, ErrCopyDiskFull
+	}
 	if d.copy == nil || d.copy.Off() {
 		return BulkConfirmResult{}, ErrCopyNotHeld
 	}

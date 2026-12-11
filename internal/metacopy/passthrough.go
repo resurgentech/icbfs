@@ -13,15 +13,15 @@ import (
 // present and is not the copy's (the bulk confirmation lists for itself),
 // and an abort of a copy ends an upload, not an object's version.
 // Without them a wrapped store lists a prefix whole and never aborts.
-func (s *Store) ListPages(ctx context.Context, prefix string, fn func([]objstore.Object) error) error {
+func (s *Store) doListPages(ctx context.Context, prefix string, fn func([]objstore.Object) error) error {
 	return objstore.ListEach(ctx, s.Store, prefix, fn)
 }
 
-func (s *Store) ListPagesAfter(ctx context.Context, prefix, after string, fn func([]objstore.Object) error) error {
+func (s *Store) doListPagesAfter(ctx context.Context, prefix, after string, fn func([]objstore.Object) error) error {
 	return objstore.ListEachAfter(ctx, s.Store, prefix, after, fn)
 }
 
-func (s *Store) AbortCopy(ctx context.Context, key, id string) error {
+func (s *Store) doAbortCopy(ctx context.Context, key, id string) error {
 	return objstore.AbortCopy(ctx, s.Store, key, id)
 }
 

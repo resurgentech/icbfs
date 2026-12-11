@@ -87,6 +87,7 @@ type Copy struct {
 	term         int64
 	prevTerm     int64 // the term the last run left: "trust what you hold" (1c, MC-31)
 	off          bool  // turned itself off (MC-8)
+	full         bool  // the copy's disk was full at a write: everything is refused for this open (MC-9)
 	told         map[string]bool
 	seqAll       uint64            // moved by "forget everything" and an erase by prefix
 	seq          map[string]uint64 // a key's sequence number: moved by a write or a forget (MC-21, MC-32); held only while something is under way for the key (MC-40)
@@ -94,7 +95,7 @@ type Copy struct {
 	bulk         int               // the bulk passes under way, which hold every key's (MC-34, MC-40)
 	inFlight     map[string]int    // the writes under way (MC-21)
 	wasConfirmed map[string]int    // writes under way of a row that was Confirmed (MC-22, MC-38)
-	failures     int64             // rows not kept (MC-9)
+	failures     int64             // writes that met a full disk (MC-9)
 
 	// onWrongMark, if set, is told of each key held Confirmed that had
 	// changed (MC-38): T106-1d counts it and tells the program. Set with
@@ -106,6 +107,10 @@ type Copy struct {
 	// failLower, in tests, fails the writes that lower a mark (a row's
 	// term, or the file's: key ""), as a full disk would.
 	failLower func(key string) error
+	// failErase and failCommit, in tests, fail an erase's delete and a bulk
+	// page's commit as a full disk would.
+	failErase  func(key string) error
+	failCommit func() error
 }
 
 var (
@@ -303,23 +308,67 @@ func (c *Copy) tell(what, msg string) {
 	}
 }
 
-// fail turns the copy off for this open (MC-8). Called with mu held.
-func (c *Copy) fail(err error) {
-	if c.off {
+// ErrDiskFull is every operation's answer once a write to the copy's
+// database failed because the disk is full (MC-9, as the owner changed it
+// on 2026-12-11: "refuse operations"): the operation that needed the write
+// and every one after it in this open, with no request to the store. No
+// row is skipped and nothing is tried again: the way back is space freed
+// and a new open.
+var ErrDiskFull = errors.New("metacopy: the local copy's disk is full: every operation is refused until space is freed and the program is started again")
+
+// refuse notes the full disk: from here every operation through the copy
+// is ErrDiskFull (MC-9). Called with mu held.
+func (c *Copy) refuse(err error) {
+	if c.full {
 		return
 	}
+	c.full = true
+	c.failures++
+	c.tell("full", "the local copy "+c.path+" is on a full disk: every operation is refused until space is freed and the program is started again: "+err.Error())
+}
+
+// DiskFull reports whether the copy refuses every operation (ErrDiskFull).
+// An open that refused is never a clean one: its opener must not record it
+// as one, and the next open confirms nothing it holds.
+func (c *Copy) DiskFull() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.full
+}
+
+// errOr is ErrDiskFull when the copy refuses, err otherwise. Called with
+// mu held.
+func (c *Copy) errOr(err error) error {
+	if c.full {
+		return ErrDiskFull
+	}
+	return err
+}
+
+// fail is the one place that decides what a failed write of the copy
+// means: a full disk refuses everything (MC-9), anything else turns the
+// copy off for this open (MC-8). Called with mu held.
+func (c *Copy) fail(err error) {
 	if isDiskFull(err) {
+		c.refuse(err)
+		return
+	}
+	if c.off {
 		return
 	}
 	c.off = true
 	c.tell("off", "the local copy "+c.path+" turned itself off: "+err.Error())
 }
 
-// failLowering turns the copy off for this open whatever the error, a full
-// disk included: a mark that could not be lowered must not leave a row
-// Confirmed, and with the copy off no row is held (MC-8). Only a row being
-// newly kept may be skipped on a full disk (MC-9). Called with mu held.
+// failLowering is fail for a mark that could not be lowered: such a row
+// must not stay Confirmed, so a full disk refuses everything (MC-9) and
+// anything else turns the copy off, with which no row is held (MC-8).
+// Called with mu held.
 func (c *Copy) failLowering(err error) {
+	if isDiskFull(err) {
+		c.refuse(err)
+		return
+	}
 	if c.off {
 		return
 	}
@@ -345,9 +394,9 @@ func (c *Copy) lowerRow(key string) error {
 }
 
 // get reads key's row. ok is false when it isn't held, or the copy is
-// off. Called with mu held.
+// off or refuses. Called with mu held.
 func (c *Copy) get(key string) (Row, bool) {
-	if c.off || c.db == nil {
+	if c.off || c.full || c.db == nil {
 		return Row{}, false
 	}
 	var r Row
@@ -409,16 +458,7 @@ func (c *Copy) put(r Row, confirmed bool) {
 			r.Key, b2i(r.Gone), r.VersionID, r.ETag, r.Size, mtime, encodeMD(r.Metadata), r.Body, b2i(r.HasBody), term)
 	}
 	if err != nil {
-		if isDiskFull(err) {
-			// MC-9: not kept; the row, if any, Not confirmed.
-			c.failures++
-			c.tell("full", "the local copy "+c.path+" could not keep a row: "+err.Error())
-			if err := c.lowerRow(r.Key); err != nil {
-				c.failLowering(err) // the old row must not stay Confirmed
-			}
-			return
-		}
-		c.fail(err)
+		c.fail(err) // a full disk refuses, a newly kept row included (MC-9)
 	}
 }
 
@@ -449,6 +489,9 @@ func (c *Copy) MoveTerm() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.seqAll++ // moves every key's number, held or not
+	if c.full {
+		return ErrDiskFull
+	}
 	if c.off || c.db == nil {
 		return nil
 	}
@@ -461,7 +504,7 @@ func (c *Copy) MoveTerm() error {
 	}
 	if err != nil {
 		c.failLowering(err)
-		return err
+		return c.errOr(err)
 	}
 	c.term++
 	return nil
@@ -521,13 +564,18 @@ func (c *Copy) erase(key string, prefix bool) {
 		return
 	}
 	var err error
-	if prefix {
+	if c.failErase != nil {
+		err = c.failErase(key)
+	}
+	switch {
+	case err != nil:
+	case prefix:
 		_, err = c.db.Exec(`DELETE FROM rows WHERE substr(key, 1, ?) = ?`, len(key), key)
-	} else {
+	default:
 		_, err = c.db.Exec(`DELETE FROM rows WHERE key=?`, key)
 	}
 	if err != nil {
-		c.fail(err)
+		c.fail(err) // a full disk refuses: the erased row is never answered from (MC-9)
 	}
 }
 

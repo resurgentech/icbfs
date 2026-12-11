@@ -3,6 +3,7 @@ package metacopy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -223,22 +224,23 @@ func TestMC08_BrokenFileTurnsCopyOff(t *testing.T) {
 	}
 }
 
-func TestMC09_DiskFullRowNotKept(t *testing.T) {
+// MC-9, as the owner changed it on 2026-12-11: a full disk refuses. The
+// read whose row could not be kept fails, and so does everything after it.
+func TestMC09_DiskFullRefuses(t *testing.T) {
 	c, s, m := openCopy(t, t.TempDir())
 	m.set("fs1-a.metadata", []byte("md"))
 	read(t, s, check, "fs1-a.metadata")
 	m.set("fs1-a.metadata", []byte("md2"))
 	c.failRow = func(string) error { return errDiskFull }
-	got, err := read(t, s, check, "fs1-a.metadata")
-	if err != nil || got != "md2" {
-		t.Fatalf("caller got %q %v", got, err)
+	if _, err := read(t, s, check, "fs1-a.metadata"); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("the read whose row could not be kept: %v, want ErrDiskFull", err)
 	}
 	c.failRow = nil
-	if r, _ := c.Get("fs1-a.metadata"); r.Confirmed {
-		t.Fatal("a row not kept is Confirmed")
+	if _, ok := c.Get("fs1-a.metadata"); ok {
+		t.Fatal("a refusing copy answered a row")
 	}
-	if c.Failures() != 1 || c.Off() {
-		t.Fatalf("failures %d off %v", c.Failures(), c.Off())
+	if c.Failures() != 1 || c.Off() || !c.DiskFull() {
+		t.Fatalf("failures %d off %v full %v", c.Failures(), c.Off(), c.DiskFull())
 	}
 }
 

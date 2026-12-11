@@ -126,6 +126,9 @@ func agrees(r Row, o objstore.Object) bool {
 
 func (c *Copy) confirmListed(ctx context.Context, s objstore.Store, prefix string) (BulkResult, error) {
 	var res BulkResult
+	if c.DiskFull() {
+		return res, ErrDiskFull
+	}
 	if c.Off() {
 		return res, ErrNotHeld
 	}
@@ -189,6 +192,9 @@ func (c *Copy) confirmListed(ctx context.Context, s objstore.Store, prefix strin
 func (c *Copy) markPage(res *BulkResult, snap seqSnap, prefix, lower, upper string, first bool, listed map[string]objstore.Object) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.full {
+		return ErrDiskFull
+	}
 	if c.off || c.db == nil {
 		return ErrNotHeld
 	}
@@ -206,7 +212,7 @@ func (c *Copy) markPage(res *BulkResult, snap seqSnap, prefix, lower, upper stri
 	rows, err := c.db.Query(q, args...)
 	if err != nil {
 		c.fail(err)
-		return err
+		return c.errOr(err)
 	}
 	var keys []string
 	for rows.Next() {
@@ -214,18 +220,18 @@ func (c *Copy) markPage(res *BulkResult, snap seqSnap, prefix, lower, upper stri
 		if err := rows.Scan(&k); err != nil {
 			rows.Close()
 			c.fail(err)
-			return err
+			return c.errOr(err)
 		}
 		keys = append(keys, k)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		c.fail(err)
-		return err
+		return c.errOr(err)
 	}
 	if _, err := c.db.Exec(`BEGIN`); err != nil {
 		c.fail(err)
-		return err
+		return c.errOr(err)
 	}
 	for _, k := range keys {
 		if c.seqOf(k) != snap.of(k) || c.inFlight[k] != 0 {
@@ -244,17 +250,30 @@ func (c *Copy) markPage(res *BulkResult, snap seqSnap, prefix, lower, upper stri
 		if err := c.lowerRow(k); err != nil {
 			c.failLowering(err)
 			c.db.Exec(`ROLLBACK`)
-			return err
+			return c.errOr(err)
 		}
 		res.NotConfirmed++
+	}
+	if c.full {
+		c.db.Exec(`ROLLBACK`)
+		return ErrDiskFull
 	}
 	if c.off {
 		c.db.Exec(`ROLLBACK`)
 		return ErrNotHeld
 	}
+	if c.failCommit != nil {
+		if err := c.failCommit(); err != nil {
+			c.fail(err)
+			c.db.Exec(`ROLLBACK`)
+			return c.errOr(err)
+		}
+	}
 	if _, err := c.db.Exec(`COMMIT`); err != nil {
+		// A full disk shows at the commit: the page's marks are not saved.
 		c.fail(err)
-		return err
+		c.db.Exec(`ROLLBACK`)
+		return c.errOr(err)
 	}
 	return nil
 }

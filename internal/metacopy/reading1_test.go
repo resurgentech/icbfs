@@ -2,6 +2,7 @@ package metacopy
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -96,8 +97,9 @@ func TestReading5_EraseIsInFlight(t *testing.T) {
 	}
 }
 
-// Finding 7 (MC-9): SQLite's own "database or disk is full" skips the row
-// and does not turn the copy off.
+// Finding 7 (MC-9): SQLite's own "database or disk is full" is a full disk.
+// Since 2026-12-11 a full disk refuses: the read fails and the copy is
+// neither skipped past nor turned off.
 func TestReading7_SQLiteFullIsDiskFull(t *testing.T) {
 	c, s, m := openCopy(t, t.TempDir())
 	var pages int
@@ -106,11 +108,11 @@ func TestReading7_SQLiteFullIsDiskFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.set("fs1-a.metadata", bytes.Repeat([]byte("y"), 64<<10))
-	if got, err := read(t, s, check, "fs1-a.metadata"); err != nil || len(got) != 64<<10 {
-		t.Fatalf("caller got %d bytes, %v", len(got), err)
+	if _, err := read(t, s, check, "fs1-a.metadata"); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("the read: %v, want ErrDiskFull", err)
 	}
-	if c.Off() || c.Failures() != 1 {
-		t.Fatalf("off %v failures %d; want on, one failure", c.Off(), c.Failures())
+	if c.Off() || !c.DiskFull() || c.Failures() != 1 {
+		t.Fatalf("off %v full %v failures %d; want refusing, one failure", c.Off(), c.DiskFull(), c.Failures())
 	}
 }
 

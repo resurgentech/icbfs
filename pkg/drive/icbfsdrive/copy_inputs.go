@@ -26,6 +26,19 @@ var ErrCopyTrustAfterForget = metacopy.ErrTrustAfterForget
 // blocks the copy holds, with no store request. With the copy Off each
 // is a no-op answering nil.
 
+// ErrCopyDiskFull is every operation's answer once a write to the local
+// copy failed because its disk is full: the operation that needed the
+// write and every one after it in this open, with no request to the store.
+// The way back is space freed and the program started again.
+var ErrCopyDiskFull = metacopy.ErrDiskFull
+
+// CopyDiskFull reports whether the local copy refuses every operation
+// (ErrCopyDiskFull). An open that refused is never a clean one: the
+// program must not record it as one.
+func (d *Drive) CopyDiskFull() bool {
+	return d.copy != nil && d.copy.DiskFull()
+}
+
 // heldCopy is the drive's copy, nil when Off, refused or turned off.
 func (d *Drive) heldCopy() *metacopy.Copy {
 	if d.copy == nil || d.copy.Off() {
@@ -145,6 +158,9 @@ func (d *Drive) resolveHeld(c *metacopy.Copy, p string) (dir string, e block.Ent
 // (MC-28); the deepest folder held when the copy holds only part of the
 // path (MC-29). No store request.
 func (d *Drive) ForgetPath(ctx context.Context, path string) error {
+	if d.CopyDiskFull() {
+		return ErrCopyDiskFull
+	}
 	c := d.heldCopy()
 	if c == nil {
 		return nil
@@ -167,6 +183,9 @@ func (d *Drive) ForgetPath(ctx context.Context, path string) error {
 // a parent the copy doesn't hold whole is its deepest folder held
 // (MC-29). No store request.
 func (d *Drive) ForgetMove(ctx context.Context, from, to string) error {
+	if d.CopyDiskFull() {
+		return ErrCopyDiskFull
+	}
 	c := d.heldCopy()
 	if c == nil {
 		return nil
@@ -188,6 +207,9 @@ func (d *Drive) ForgetMove(ctx context.Context, from, to string) error {
 // name (an app record, <fsid>-app-<name>) (MC-30). A name no app object
 // call would take is refused.
 func (d *Drive) ForgetRecord(ctx context.Context, name string) error {
+	if d.CopyDiskFull() {
+		return ErrCopyDiskFull
+	}
 	key, err := d.fs.AppObjectKey(name)
 	if err != nil {
 		return mapErr(err)
@@ -201,6 +223,9 @@ func (d *Drive) ForgetRecord(ctx context.Context, name string) error {
 // ForgetAll moves the copy's term: no row is Confirmed after it, in one
 // write (MC-30).
 func (d *Drive) ForgetAll(ctx context.Context) error {
+	if d.CopyDiskFull() {
+		return ErrCopyDiskFull
+	}
 	c := d.heldCopy()
 	if c == nil {
 		return nil
@@ -213,6 +238,9 @@ func (d *Drive) ForgetAll(ctx context.Context) error {
 // program can know the last run ended clean and nothing else has written
 // since. After ForgetAll in this open it is ErrCopyTrustAfterForget.
 func (d *Drive) TrustHeld(ctx context.Context) error {
+	if d.CopyDiskFull() {
+		return ErrCopyDiskFull
+	}
 	c := d.heldCopy()
 	if c == nil {
 		return nil

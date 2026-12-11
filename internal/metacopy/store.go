@@ -145,7 +145,7 @@ func (s *Store) readBody(body io.ReadCloser, o *objstore.Object) (io.ReadCloser,
 	return io.NopCloser(bytes.NewReader(b)), b, true, nil
 }
 
-func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, *objstore.Object, error) {
+func (s *Store) doGet(ctx context.Context, key string) (io.ReadCloser, *objstore.Object, error) {
 	if s.Copy == nil {
 		return s.Store.Get(ctx, key)
 	}
@@ -229,7 +229,7 @@ func (s *Store) keepBody(key string, body io.ReadCloser, o *objstore.Object, seq
 // Head is the object's facts (MC-17): from the copy when the mode allows,
 // otherwise one request, kept. A file's content is never kept, only its
 // facts.
-func (s *Store) Head(ctx context.Context, key string) (*objstore.Object, error) {
+func (s *Store) doHead(ctx context.Context, key string) (*objstore.Object, error) {
 	if s.Copy == nil {
 		return s.Store.Head(ctx, key)
 	}
@@ -278,7 +278,7 @@ func (s *Store) Head(ctx context.Context, key string) (*objstore.Object, error) 
 // GetIfChanged is the filesystem's own check of a folder (Revalidate):
 // answered from the copy when the row is Confirmed at etag and the mode
 // allows; otherwise sent, and its answer kept.
-func (s *Store) GetIfChanged(ctx context.Context, key, etag string) (io.ReadCloser, *objstore.Object, bool, error) {
+func (s *Store) doGetIfChanged(ctx context.Context, key, etag string) (io.ReadCloser, *objstore.Object, bool, error) {
 	if s.Copy == nil {
 		return s.Store.GetIfChanged(ctx, key, etag)
 	}
@@ -423,13 +423,16 @@ func (s *Store) written(key string, o *objstore.Object, kept []byte, has bool) *
 	return &row
 }
 
-func (s *Store) Put(ctx context.Context, key string, body io.Reader, md map[string]string, ifMatch string) (o *objstore.Object, err error) {
+func (s *Store) doPut(ctx context.Context, key string, body io.Reader, md map[string]string, ifMatch string) (o *objstore.Object, err error) {
 	if s.Copy == nil {
 		return s.Store.Put(ctx, key, body, md, ifMatch)
 	}
 	var row *Row
 	seq := s.startWrite(key)
 	defer func() { s.endWrite(key, seq, row, &err) }()
+	if err = s.diskFull(); err != nil {
+		return nil, err // refused before the request (MC-9)
+	}
 	send, kept, has, err := s.sendable(ctx, key, body)
 	if err != nil {
 		return nil, err
@@ -439,13 +442,16 @@ func (s *Store) Put(ctx context.Context, key string, body io.Reader, md map[stri
 	return o, err
 }
 
-func (s *Store) PutIfAbsent(ctx context.Context, key string, body io.Reader, md map[string]string) (o *objstore.Object, err error) {
+func (s *Store) doPutIfAbsent(ctx context.Context, key string, body io.Reader, md map[string]string) (o *objstore.Object, err error) {
 	if s.Copy == nil {
 		return s.Store.PutIfAbsent(ctx, key, body, md)
 	}
 	var row *Row
 	seq := s.startWrite(key)
 	defer func() { s.endWrite(key, seq, row, &err) }()
+	if err = s.diskFull(); err != nil {
+		return nil, err // refused before the request (MC-9)
+	}
 	send, kept, has, err := s.sendable(ctx, key, body)
 	if err != nil {
 		return nil, err
@@ -455,42 +461,54 @@ func (s *Store) PutIfAbsent(ctx context.Context, key string, body io.Reader, md 
 	return o, err
 }
 
-func (s *Store) PutParts(ctx context.Context, key string, parts []objstore.Part, md map[string]string, ifMatch string) (o *objstore.Object, err error) {
+func (s *Store) doPutParts(ctx context.Context, key string, parts []objstore.Part, md map[string]string, ifMatch string) (o *objstore.Object, err error) {
 	if s.Copy == nil {
 		return s.Store.PutParts(ctx, key, parts, md, ifMatch)
 	}
 	var row *Row
 	seq := s.startWrite(key)
 	defer func() { s.endWrite(key, seq, row, &err) }()
+	if err = s.diskFull(); err != nil {
+		return nil, err // refused before the request (MC-9)
+	}
 	o, err = s.Store.PutParts(ctx, key, parts, md, ifMatch)
 	row = s.written(key, withMD(o, md), nil, false) // facts only: parts are content
 	return o, err
 }
 
-func (s *Store) Delete(ctx context.Context, key string) (err error) {
+func (s *Store) doDelete(ctx context.Context, key string) (err error) {
 	if s.Copy == nil {
 		return s.Store.Delete(ctx, key)
 	}
 	row := &Row{Key: key, Gone: true}
 	seq := s.startWrite(key)
 	defer func() { s.endWrite(key, seq, row, &err) }()
+	if err = s.diskFull(); err != nil {
+		return err // refused before the request (MC-9)
+	}
 	return s.Store.Delete(ctx, key)
 }
 
 // Undelete leaves the row Not confirmed: the version made current again
 // is not in the store's answer.
-func (s *Store) Undelete(ctx context.Context, key string) (err error) {
+func (s *Store) doUndelete(ctx context.Context, key string) (err error) {
 	if s.Copy == nil {
 		return s.Store.Undelete(ctx, key)
 	}
 	seq := s.startWrite(key)
 	defer func() { s.endWrite(key, seq, nil, &err) }()
+	if err = s.diskFull(); err != nil {
+		return err // refused before the request (MC-9)
+	}
 	return s.Store.Undelete(ctx, key)
 }
 
-func (s *Store) Erase(ctx context.Context, key, versionID string) error {
+func (s *Store) doErase(ctx context.Context, key, versionID string) error {
 	if s.Copy != nil {
 		s.Copy.erase(key, false) // not held while the erase is under way (MC-25)
+	}
+	if err := s.diskFull(); err != nil {
+		return err // refused before the request (MC-9)
 	}
 	err := s.Store.Erase(ctx, key, versionID)
 	if s.Copy != nil {
@@ -499,9 +517,12 @@ func (s *Store) Erase(ctx context.Context, key, versionID string) error {
 	return err
 }
 
-func (s *Store) EraseAll(ctx context.Context, prefix string) error {
+func (s *Store) doEraseAll(ctx context.Context, prefix string) error {
 	if s.Copy != nil {
 		s.Copy.erase(prefix, true) // not held while the erase is under way (MC-25)
+	}
+	if err := s.diskFull(); err != nil {
+		return err // refused before the request (MC-9)
 	}
 	err := s.Store.EraseAll(ctx, prefix)
 	if s.Copy != nil {

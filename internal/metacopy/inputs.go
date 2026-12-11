@@ -15,6 +15,9 @@ var ErrTrustAfterForget = errors.New("metacopy: trust what you hold refused: eve
 func (c *Copy) TrustHeld() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.full {
+		return ErrDiskFull
+	}
 	if c.off || c.db == nil {
 		return nil
 	}
@@ -26,7 +29,7 @@ func (c *Copy) TrustHeld() error {
 	}
 	if _, err := c.db.Exec(`UPDATE rows SET term=? WHERE term=?`, c.term, c.prevTerm); err != nil {
 		c.fail(err)
-		return err
+		return c.errOr(err)
 	}
 	return nil
 }
