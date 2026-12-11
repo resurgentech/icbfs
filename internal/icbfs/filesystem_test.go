@@ -11,65 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awscreds "github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-
-	"github.com/resurgentech/icbfs/internal/testutil/minioimage"
+	"github.com/resurgentech/icbfs/internal/testutil/miniotest"
 
 	"github.com/resurgentech/icbfs/internal/block"
 	"github.com/resurgentech/icbfs/internal/objstore"
-	"github.com/resurgentech/icbfs/internal/objstore/s3store"
-	"github.com/resurgentech/icbfs/internal/testutil"
 )
 
-// newTestStore starts a MinIO container with a versioned bucket and returns
-// a Store on it with no filesystem, for tests that need several filesystems
-// in one bucket. Requires Docker.
+// newTestStore returns a Store on a new versioned bucket of the run's
+// MinIO (internal/testutil/miniotest), with no filesystem, for tests that
+// need several filesystems in one bucket.
 func newTestStore(t *testing.T) objstore.Store {
 	t.Helper()
-	ctx := context.Background()
-
-	container, err := minioimage.Run(ctx)
-	if err != nil {
-		t.Fatalf("start minio container: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := container.Terminate(context.Background()); err != nil {
-			t.Logf("terminate minio container: %v", err)
-		}
-	})
-
-	endpoint, err := container.ConnectionString(ctx)
-	if err != nil {
-		t.Fatalf("get minio connection string: %v", err)
-	}
-
-	client := s3.New(s3.Options{
-		Region:       "us-east-1",
-		BaseEndpoint: aws.String("http://" + endpoint),
-		UsePathStyle: true,
-		Credentials: awscreds.NewStaticCredentialsProvider(
-			container.Username, container.Password, "",
-		),
-	})
-
-	const bucket = "icbfs-core-test"
-	testutil.RetryUntilReady(t, time.Minute, func() error {
-		_, err := client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
-		return err
-	})
-	if _, err := client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
-		Bucket: aws.String(bucket),
-		VersioningConfiguration: &types.VersioningConfiguration{
-			Status: types.BucketVersioningStatusEnabled,
-		},
-	}); err != nil {
-		t.Fatalf("enable bucket versioning: %v", err)
-	}
-
-	return s3store.New(client, bucket)
+	return miniotest.Store(t)
 }
 
 // newTestFilesystem spins up a real MinIO container and a versioned

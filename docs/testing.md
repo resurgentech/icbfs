@@ -47,6 +47,30 @@ just pre-merge                # ci, then every long test ci leaves out, then the
 just rows                     # the docs/STATES.md rows (interloc) whose tests are here
 ```
 
+### Where a Go test's store comes from
+
+A Go test that needs a store does not start a MinIO. The run does: the
+recipes above go through `test/minio/gotest.sh run`, which starts one MinIO
+(no published port) for the run, puts its address in the environment
+(`ICBFS_GOTEST_MINIO_ENDPOINT` and siblings), runs the command and removes
+the server when it ends. `miniotest.Start` and `Store` give each test a new
+versioned bucket on that server, `t-<run id>-<12 hex of the test name's
+hash>-<count>`; no test removes its bucket, and a test's log names it. A
+test that needs a server of its own asks for it with `miniotest.OwnServer`.
+
+Run one test by hand through the same route:
+
+```sh
+just test -run TestName ./internal/icbfs                 # in the module
+test/minio/gotest.sh run go test -run TestName ./pkg/...  # or the script itself
+test/minio/gotest.sh list                                # test servers on this machine: directory, run, created, alive or stale
+```
+
+Started outside the command, a test that needs a store fails at once and
+names it; it never starts a server of its own. The rows are TM-1 to TM-16 in
+`docs/STATES.md`.
+
+
 ### Which gate when
 
 | recipe | what it runs | how long (lab runner) | when |
@@ -84,10 +108,8 @@ row's id at the start of its name (`TestLF4_KilledBetweenTheWriteAndItsRows`,
 `just rows`, the last step of `pre-merge`, lists the ids this module's
 tests carry.
 
-Each MinIO a test starts (`internal/testutil/minioimage.Run`) is started
-again when Docker could not publish its port ("address already in use":
-on a busy machine the host port Docker picks can be taken before Docker
-binds it), and its first request is retried for up to a minute.
+A MinIO that answers its liveness check can refuse the first request for a
+moment, so each test's first request is retried for up to ten seconds.
 
 On Ubuntu 25.04 and later the AppArmor profile of `fusermount3` allows
 FUSE mounts only under `$HOME`, `/mnt`, `/media`, `/run/user` and `/tmp`:
@@ -101,9 +123,9 @@ runners (Docker and FUSE available), and `just build-windows` and
 `just test-settle-review` (in `pre-merge`, not in `ci`) proves rows ST-1, ST-9, ST-15 and LF-17 of interloc's `docs/STATES.md` at every request of a settle (`TestST9_ImmediateStopAtEveryRequest`, in one folder and in a split one), and that the tests of rows ST-3, ST-5, ST-6, ST-7, ST-9, ST-11, ST-14, ST-16, ST-19, ST-20, ST-22, ST-24, ST-27, ST-26, LF-2 (`icbfsat`), LF-27, LF-28, CH-4, CH-5 (a record of many app keys), CH-13 and PS-31 (the settle's progress reports, T83-9) each fail when that row is broken (`test/settle-mutations/run.sh`).
 
 - Each test that needs storage starts its own MinIO container through
-  testcontainers (`internal/testutil/miniotest`), with a fresh versioned
-  bucket.
-- `internal/fuseserver`'s tests mount real FUSE filesystems in the test
+- Each test that needs storage gets a new versioned bucket on the run's
+  MinIO (`internal/testutil/miniotest`; see "Where a Go test's store comes
+  from").
   process, and run helper processes for the cross-process lock tests.
 
 What they cover:
@@ -363,16 +385,40 @@ multi-machine set, both winfsp-tests runs and the sync test: not the
 large-file test, xfstests (most of a day), the single-machine Connectathon
 run (`test/linux/run-cthon.sh`), or the metadata copies.
 
-The VMs, and how to set them up, are described in
+The VMs are guests on a lab host (a veritech), described in
 [test/linux](../test/linux/README.md) and
-[test/windows](../test/windows/README.md). Every VM run starts its own
-MinIO on the host (`test/minio/with-minio.sh`) and removes it afterwards,
-however the run ends, so Linux and Windows runs can go at the same time.
-For a MinIO to use by hand:
+[test/windows](../test/windows/README.md). In short:
+
+- A VM is a target (`test/vm/target.sh`): `<host>/<name>` through
+  `$VMTOOL_DIR/vmtool`, or a bare name, which `ICBFS_VM_HOST` puts on
+  that host (unset: this machine's own libvirt).
+- The scripts do not claim the host: claim it and wait until it is
+  usable first; they say so when vmtool cannot reach it.
+- A missing guest is created from its store image as a thin clone:
+  `vmtool create --no-wait --pool ${ICBFS_VM_POOL:-nvme-thin}`, with no
+  `--disk-size`. The images are `icbfs-fuse-test.qcow2`,
+  `icbfs-multi.qcow2`, `icbfs-minio.qcow2` (Linux, vmtool's default
+  firmware), and `icbfs-win11-test.qcow2` and `icbfs-winfsp-test.qcow2`
+  (`--firmware bios`). Its way back is delete and create again.
+- SSH is the key already in the guest (`ICBFS_VM_SSH_KEY`, default
+  `~/.ssh/id_ed25519`) through `vmtool tunnel` as the ProxyCommand; a
+  screenshot is `vmtool screenshot`.
+
+Every VM run makes a bucket of its own on the MinIO guest
+(`test/minio/with-minio.sh`) and deletes it afterwards, however the run
+ends, so Linux and Windows runs can go at the same time. The guest is
+`ICBFS_MINIO_VM`, by default `$ICBFS_VM_HOST/icbfs-minio`, created from
+`icbfs-minio.qcow2` when missing and started when shut off; it outlives
+the run, and each run sets its clock to this machine's. A run has two
+endpoints: `ICBFS_MINIO_ENDPOINT` is this machine's end of an `ssh -N -L`
+forward through the vmtool tunnel to the guest's `127.0.0.1:9000`, and
+`ICBFS_MINIO_VM_ENDPOINT` is the guest's own address (`http://<ip>:9000`),
+which the test guests on the same host use. The Go tests do not use it
+(above). For a bucket to use by hand:
 
 ```
 eval "$(test/minio/up.sh)"     # prints ICBFS_MINIO_ENDPOINT, _VM_ENDPOINT, _BUCKET, _ACCESS_KEY, _SECRET_KEY
-test/minio/down.sh             # remove it; --all removes any left behind
+test/minio/down.sh             # delete the bucket and stop the forward; the guest stays
 ```
 
 ## Known issues

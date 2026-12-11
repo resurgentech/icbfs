@@ -3,7 +3,7 @@
 # the mount helper: FSTYP=fuse, FUSE_SUBTYP=.icbfs, with a fresh test and
 # scratch filesystem on a throwaway MinIO.
 #
-#   test/linux/run-xfstests.sh <vm-ip> [check arguments]   (default: -g quick)
+#   test/linux/run-xfstests.sh <vm-ip or ""> [check arguments]   (default: -g quick; "": the VM's own address, lib.sh)
 #
 # The first run installs xfstests' build dependencies and builds xfstests
 # (pinned to XFSTESTS_REV) on the VM. Results are copied to
@@ -15,13 +15,15 @@
 # (default 8h) bounds the whole check.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -z "${ICBFS_MINIO_VM_ENDPOINT:-}" ]; then
-  exec "$HERE/../minio/with-minio.sh" "$HERE/run-xfstests.sh" "$@"
-fi
+# shellcheck disable=SC1091
 source "$HERE/lib.sh"
-
-IP="${1:?usage: run-xfstests.sh <vm-ip> [check arguments]}"
-shift
+# The address, before anything starts: given, or (empty) the VM's (lib.sh).
+IP="${1:-}"
+[ $# = 0 ] || shift
+[ -n "$IP" ] || IP="$(vm_address)" || exit 1
+if [ -z "${ICBFS_MINIO_VM_ENDPOINT:-}" ]; then
+  exec "$HERE/../minio/with-minio.sh" "$HERE/run-xfstests.sh" "$IP" "$@"
+fi
 CHECK_ARGS=("$@")
 [ ${#CHECK_ARGS[@]} -gt 0 ] || CHECK_ARGS=(-g quick)
 
@@ -84,6 +86,7 @@ export MOUNT_OPTIONS='-o allow_other,dev,suid'
 EOF
 sudo rm -rf $XFSTESTS/results"
 
+# shellcheck disable=SC2317 # run by the trap
 cleanup() {
   vm "sudo umount $TEST_DIR $SCRATCH_MNT 2>/dev/null; sudo rm -f /etc/icbfs.env" >/dev/null 2>&1 || true
 }

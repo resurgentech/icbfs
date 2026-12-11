@@ -4,15 +4,17 @@
 # the store connection from /etc/icbfs.env, see the name as the mount's
 # source, write, unmount, and mount read-only.
 #
-#   test/linux/run-mount-helper-test.sh <vm-ip>
+#   test/linux/run-mount-helper-test.sh [vm-ip]   (none: the VM's own, lib.sh)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -z "${ICBFS_MINIO_VM_ENDPOINT:-}" ]; then
-  exec "$HERE/../minio/with-minio.sh" "$HERE/run-mount-helper-test.sh" "$@"
-fi
+# shellcheck disable=SC1091
 source "$HERE/lib.sh"
-
-IP="${1:?usage: run-mount-helper-test.sh <vm-ip>}"
+# The address, before anything starts: given, or the VM's (lib.sh).
+IP="${1:-}"
+[ -n "$IP" ] || IP="$(vm_address)" || exit 1
+if [ -z "${ICBFS_MINIO_VM_ENDPOINT:-}" ]; then
+  exec "$HERE/../minio/with-minio.sh" "$HERE/run-mount-helper-test.sh" "$IP"
+fi
 FS="helper-$(date +%Y%m%d%H%M%S)"
 MNT=/mnt/icbfs-helper
 
@@ -23,6 +25,7 @@ fail=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 vm() { ssh_vm "$IP" "$@" 2>/dev/null; }
 
+# shellcheck disable=SC2317 # run by the trap
 cleanup() { vm "sudo umount $MNT 2>/dev/null; sudo rm -f /sbin/mount.fuse.icbfs /etc/icbfs.env" || true; }
 trap cleanup EXIT
 

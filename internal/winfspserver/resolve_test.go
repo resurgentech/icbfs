@@ -4,64 +4,17 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awscreds "github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
 	"github.com/resurgentech/icbfs/internal/icbfs"
-	"github.com/resurgentech/icbfs/internal/objstore/s3store"
-	"github.com/resurgentech/icbfs/internal/testutil"
-	"github.com/resurgentech/icbfs/internal/testutil/minioimage"
+	"github.com/resurgentech/icbfs/internal/testutil/miniotest"
 )
 
-// newTestFilesystem starts a MinIO container with a versioned bucket and
-// returns a Filesystem on it. Requires Docker.
+// newTestFilesystem makes a new bucket on the run's MinIO and
+// returns a Filesystem on it.
 func newTestFilesystem(t *testing.T) *icbfs.Filesystem {
 	t.Helper()
 	ctx := context.Background()
-
-	container, err := minioimage.Run(ctx)
-	if err != nil {
-		t.Fatalf("start minio container: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := container.Terminate(context.Background()); err != nil {
-			t.Logf("terminate minio container: %v", err)
-		}
-	})
-
-	endpoint, err := container.ConnectionString(ctx)
-	if err != nil {
-		t.Fatalf("get minio connection string: %v", err)
-	}
-
-	client := s3.New(s3.Options{
-		Region:       "us-east-1",
-		BaseEndpoint: aws.String("http://" + endpoint),
-		UsePathStyle: true,
-		Credentials: awscreds.NewStaticCredentialsProvider(
-			container.Username, container.Password, "",
-		),
-	})
-
-	const bucket = "icbfs-winfspserver-test"
-	testutil.RetryUntilReady(t, time.Minute, func() error {
-		_, err := client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
-		return err
-	})
-	if _, err := client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
-		Bucket: aws.String(bucket),
-		VersioningConfiguration: &types.VersioningConfiguration{
-			Status: types.BucketVersioningStatusEnabled,
-		},
-	}); err != nil {
-		t.Fatalf("enable bucket versioning: %v", err)
-	}
-
-	store := s3store.New(client, bucket)
+	store := miniotest.Store(t)
 	fsys := icbfs.New(store, "test")
 	if err := fsys.Bootstrap(ctx, 1<<30, 0755, 0, 0, false); err != nil {
 		t.Fatalf("bootstrap: %v", err)

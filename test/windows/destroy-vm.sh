@@ -1,15 +1,18 @@
 #!/bin/bash
-# Fully destroys the VM: domain, snapshot metadata, disk, and staged
-# install media. Use when the eval clock has expired (see
-# check-eval-expiry.sh) or the VM is otherwise unrecoverable - recreating
-# from scratch via create-vm.sh is fully unattended, so this isn't a big
-# deal when it's actually needed.
+# Fully destroys the VM. A local one: domain, snapshot metadata, disk,
+# and staged install media. Use when the eval clock has expired (see
+# check-eval-expiry.sh) or the VM is otherwise unrecoverable. A VM on a
+# lab host (test/vm/target.sh) is vmtool delete; the next run clones it
+# again from its store image. icbfs-win11-entra is refused, wherever it
+# is: no script deletes it (windows/docs/joined-machine.md in icbfs-pro).
 set -uo pipefail
+# shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-virsh destroy "$VM_NAME" 2>/dev/null || true
-virsh undefine "$VM_NAME" --snapshots-metadata 2>/dev/null || true
-sudo rm -f "/var/lib/libvirt/images/${VM_NAME}.qcow2" \
-           "/var/lib/libvirt/images/${VM_NAME}-install.iso" \
-           "/var/lib/libvirt/images/${VM_NAME}-autounattend.iso"
+vm_target_delete "$VM_TARGET" || exit 1
+if ! vm_target_is_remote "$VM_TARGET"; then
+  sudo rm -f "/var/lib/libvirt/images/${VM_NAME}.qcow2" \
+             "/var/lib/libvirt/images/${VM_NAME}-install.iso" \
+             "/var/lib/libvirt/images/${VM_NAME}-autounattend.iso"
+fi
 echo "VM and staged media removed."

@@ -1,12 +1,19 @@
 #!/bin/bash
+# shellcheck disable=SC2034 # the scripts that source this read its variables
 # Shared config/helpers for the scripts in this directory. Not run
 # directly. Mirrors test/windows/lib.sh's own shape.
 set -uo pipefail
 
-# ICBFS_TEST_VM picks another test VM (create-vm.sh makes it), so two runs
-# can go at once on two VMs.
-VM_NAME="${ICBFS_TEST_VM:-icbfs-fuse-test}"
+# ICBFS_TEST_VM picks another test VM, so two runs can go at once on two
+# VMs. It is a target (test/vm/target.sh): a bare name, jetfire/<name>,
+# or <host>/<name> on a lab host; ICBFS_VM_HOST puts a bare name there.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "$HERE/../vm/target.sh"
+VM_TARGET="$(vm_target_resolve "${ICBFS_TEST_VM:-icbfs-fuse-test}")" || exit 1
+VM_NAME="$(vm_target_name "$VM_TARGET")"
+vm_target_ssh_opts "$VM_TARGET" || exit 1
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "${VM_TARGET_SSH_OPTS[@]}")
 # shellcheck disable=SC1091
 source "$HERE/../home.sh"
 WORK_DIR="$ICBFS_TEST_HOME/test/linux/work"
@@ -15,22 +22,47 @@ source "$HERE/../store.sh"
 
 ssh_vm() {
   local ip="$1"; shift
-  ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-    -o ConnectTimeout=15 "ubuntu@${ip}" "$@"
+  ssh "${SSH_OPTS[@]}" -o ConnectTimeout=15 "ubuntu@${ip}" "$@"
 }
 
 scp_to_vm() {
   local ip="$1"; local src="$2"; local dst="$3"
-  scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$src" "ubuntu@${ip}:${dst}"
+  scp "${SSH_OPTS[@]}" "$src" "ubuntu@${ip}:${dst}"
 }
 
 scp_from_vm() {
   local ip="$1"; local src="$2"; local dst="$3"
-  scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "ubuntu@${ip}:${src}" "$dst"
+  scp "${SSH_OPTS[@]}" "ubuntu@${ip}:${src}" "$dst"
 }
 
+# vm_ip prints the VM's address, empty while it has none; a lab host
+# vmtool cannot reach is a non-zero status and a line saying so.
 vm_ip() {
-  virsh domifaddr "$VM_NAME" 2>/dev/null | awk '/ipv4/{print $4}' | cut -d/ -f1
+  vm_target_ip "$VM_TARGET"
+}
+
+# vm_ensure: the VM exists, created from its store image when it is
+# remote and missing (test/vm/target.sh).
+vm_ensure() {
+  vm_ensure_target "$VM_TARGET"
+}
+
+# vm_ssh_ready <ip>: sshd answers (through the tunnel for a remote VM).
+vm_ssh_ready() {
+  if vm_target_is_remote "$VM_TARGET"; then
+    ssh_vm "$1" true >/dev/null 2>&1
+  else
+    nc -z -w2 "$1" 22 2>/dev/null
+  fi
+}
+
+# vm_address prints the VM's address or fails saying it has none: what a
+# runner given no address uses.
+vm_address() {
+  local ip
+  ip="$(vm_ip)" || return 1
+  [ -n "$ip" ] || { echo "no address for $VM_TARGET; is it running? (test/linux/wait-for-ssh.sh starts it)" >&2; return 1; }
+  echo "$ip"
 }
 
 # VM_SRC is where deploy_icbfs puts the working tree on the VM; the

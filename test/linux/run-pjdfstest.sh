@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs pjdfstest against a real icbfs FUSE mount on the test VM. Takes
-# the VM's IP (from wait-for-ssh.sh) as $1.
+# the VM's IP (from wait-for-ssh.sh) as $1, or with none the VM's own.
 #
 # Mounts a *fresh* filesystem name each run (date-based) so a prior
 # run's state, or a prior run's crash, never leaks into this one —
@@ -23,13 +23,15 @@
 # azure runs on the real bucket or container instead (test/store.sh).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
 source "$HERE/lib.sh"
+# The address, before anything starts: given, or the VM's (lib.sh).
+IP="${1:-}"
+[ -n "$IP" ] || IP="$(vm_address)" || exit 1
 if store_needs_minio; then
-  exec "$HERE/../minio/with-minio.sh" "$HERE/run-pjdfstest.sh" "$@"
+  exec "$HERE/../minio/with-minio.sh" "$HERE/run-pjdfstest.sh" "$IP"
 fi
 store_setup
-
-IP="${1:?usage: run-pjdfstest.sh <vm-ip>}"
 FS_NAME="pjdfstest-$(date +%Y%m%d%H%M%S)"
 # Test filesystems hold files up to 8 GiB, not the 1 TiB default:
 # testable, and big enough to need multipart uploads.

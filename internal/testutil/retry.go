@@ -10,9 +10,8 @@ import (
 // RetryUntilReady calls fn, with a short fixed backoff, until it returns
 // nil or timeout passes, then fails the test with the last error.
 //
-// testcontainers' MinIO module waits for MinIO's liveness endpoint, not
-// readiness, so the first S3 call just after can still be refused for a
-// moment. Test helpers retry their first call with this.
+// A MinIO that answers its liveness check can still refuse the first S3
+// call for a moment. Test helpers retry their first call with this.
 func RetryUntilReady(t *testing.T, timeout time.Duration, fn func() error) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

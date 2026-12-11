@@ -8,17 +8,73 @@ Disposable KVM/libvirt VMs for the suites that need a real WinFsp mount:
   desktop and Explorer, for anything with a window. Every script here
   takes it with `ICBFS_WIN_VM=icbfs-win11-test`.
 
-Each run copies the working tree to `C:\icbfs-test` on the VM, builds it there with the
-VM's own Go, and uses a throwaway MinIO on the host
-(`test/minio/with-minio.sh`) that is removed when the run ends. See
+Each run copies the working tree to `C:\icbfs-test` on the VM, builds it
+there with the VM's own Go, and uses a bucket of its own on the MinIO
+guest (`test/minio/with-minio.sh`), deleted when the run ends. See
 [docs/testing.md](../../docs/testing.md) for what each suite covers, and
 for the latest results.
 
-## Setup
+## Where the VMs are
 
-Requirements on the host: libvirt and `virt-install`, `xorriso` (for the
-answer-file ISO), Docker (for MinIO), and an SSH key at
-`~/.ssh/id_ed25519.pub` (or `$ICBFS_VM_SSH_KEY`).
+The VMs are guests on a lab host (a veritech), reached through vmtool.
+`ICBFS_WIN_VM` names one as a target (`test/vm/target.sh`):
+
+- `<host>/<name>`, such as `veritech04/icbfs-win11-test`: that guest on
+  that lab host, through `$VMTOOL_DIR/vmtool` (`VMTOOL_DIR` names the
+  vmtool checkout, which holds its `config.yml`).
+- A bare name: `$ICBFS_VM_HOST/<name>` when `ICBFS_VM_HOST` is set;
+  otherwise a guest in this machine's own libvirt (`virsh`).
+  `jetfire/<name>` is the same as a bare name on jetfire.
+- `icbfs-win11-entra` (icbfs-pro's Entra-joined machine) is the
+  exception: a bare `icbfs-win11-entra` is found from the store's
+  inventory (`vmtool inventory --json`), never from `ICBFS_VM_HOST`.
+
+**Claim the host first.** The scripts never claim a lab host or wait for
+one. Whoever runs them (a person with `pwrwrdn`, an agent with the
+labtwo tools) claims the veritech and waits until it is usable; a host
+vmtool cannot reach ends the script with a line that says so. Release
+the claim afterwards: a host with no claim powers down.
+
+**A missing guest is a thin clone of a store image.** The first script
+that needs a guest the lab host does not have (`wait-for-ssh.sh`, which
+the runners call) creates it with `vmtool create <host>/<name> <image>
+--no-wait --pool ${ICBFS_VM_POOL:-nvme-thin} --memory 8 --vcpus 4
+--firmware bios`. There is no `--disk-size`, so create does not log in to
+grow the disk. `ICBFS_VM_POOL` defaults to `nvme-thin`.
+
+| guest | store image |
+|---|---|
+| `icbfs-winfsp-test` | `icbfs-winfsp-test.qcow2` |
+| `icbfs-win11-test` | `icbfs-win11-test.qcow2` |
+
+The images are the disks of the VMs `create-vm.sh` and `setup-vm.sh`
+built (below), moved to virtio disk and network, so a clone has what
+`setup-vm.sh` installs and the Administrator key. Windows stays BIOS
+because they were installed that way. A run never creates a guest in
+this machine's libvirt.
+
+**SSH** is the key already in the guest, as Administrator:
+`~/.ssh/id_ed25519`, or the private key `ICBFS_VM_SSH_KEY` names (a
+trailing `.pub` is dropped), through `vmtool tunnel <host>/<name>` as
+the ProxyCommand. Not `vmtool ssh` or `vmtool exec`: those log in as the
+image's packer user, which these guests do not have.
+
+**A screenshot** of a lab guest is `vmtool screenshot <host>/<name>
+<file>` (written on this machine); the scripts use it, and `virsh
+screenshot` for a local guest.
+
+**The way back** for a lab guest is to delete it (`destroy-vm.sh`, or
+`vmtool delete`) and let the next run create it again from the store
+image. A snapshot is for a guest in your own libvirt (below).
+
+## Building a VM from an ISO
+
+This is how the original guests, and so the store images, were made, in
+a machine's own libvirt. A run does not provision a VM this way.
+
+Requirements: libvirt and `virt-install`, `xorriso` (for the answer-file
+ISO), and an SSH key pair: `~/.ssh/id_ed25519`, or the private key
+`$ICBFS_VM_SSH_KEY` names, whose `.pub` half goes into the answer file.
 
 The only manual step is downloading the ISO.
 
@@ -57,10 +113,13 @@ For the Windows 11 VM, put `ICBFS_WIN_VM=icbfs-win11-test` before each.
 ### What the VM needs installed
 
 `setup-vm.sh` installs these (`setup-vm.ps1`; the versions are at the top
-of `setup-vm.sh`). Then shut the VM down and take a `clean-base` snapshot
-(`virsh snapshot-create-as <vm> clean-base`). With Administrator logged
-on (auto-logon), `virsh shutdown` is ignored; shut it down from inside:
-`ssh Administrator@<ip> Stop-Computer -Force`.
+of `setup-vm.sh`). Then shut the VM down. For a guest in your own
+libvirt, a `clean-base` snapshot (`virsh snapshot-create-as <vm>
+clean-base`) is a way back; a vmtool clone on a lab host has none, and
+its way back is delete and create again. With Administrator logged on
+(auto-logon), an ACPI shutdown (`virsh shutdown`, `vmtool stop`) is
+ignored; shut it down from inside: `Stop-Computer -Force` over SSH. The
+scripts do that when ACPI does not work (`vm_stop` in `lib.sh`).
 
 - **Go**, on the machine `Path`, for the native builds.
 - **WinFsp**, from [WinFsp's
@@ -78,7 +137,7 @@ on (auto-logon), `virsh shutdown` is ignored; shut it down from inside:
   remembers a blocked read in its build cache: after a block, run
   `go clean -cache` as well.
 
-### Seeing the Windows 11 desktop
+## Seeing the Windows 11 desktop
 
 A program started over SSH runs in a session with no desktop, and a GUI
 one fails there. So `autounattend.xml` logs Administrator on at the
@@ -92,7 +151,8 @@ a command line.
 
 starts a program on that desktop (with a scheduled task that runs only
 while Administrator is logged on), waits, and saves a screenshot of the
-console (`virsh screenshot`), by default to `work/desktop.png`. A fourth
+console (`vmtool screenshot` on a lab host, `virsh screenshot` for a
+local guest), by default to `work/desktop.png`. A fourth
 argument is the program's arguments. `ICBFS_WIN_DESKTOP_USER` names
 another logged-on user to run it as; that user can't read
 C:\Windows\Temp's files or write there, so a script run this way keeps
@@ -104,25 +164,30 @@ The VM's clock is the host's local time read as UTC (libvirt's default
 for Windows), hours off unless the runners have set it (`sync_vm_clock`
 in `lib.sh`).
 
-To use the desktop yourself, connect with Remmina (or any RDP client) to
-the VM's address (`virsh domifaddr icbfs-win11-test`) as `Administrator`,
-with the password in `work/vm-password`. Remote Desktop takes over the
-console session: while you're connected, the console shows the lock
-screen. `virt-manager` shows the console as well, but slowly.
+To use the desktop of a guest in your own libvirt, connect with Remmina
+(or any RDP client) to the VM's address (`virsh domifaddr
+icbfs-win11-test`) as `Administrator`, with the password in
+`work/vm-password`. Remote Desktop takes over the console session: while
+you're connected, the console shows the lock screen. `virt-manager`
+shows the console as well, but slowly. A guest on a lab host is on that
+host's private network; its console is Virtual Machine Manager over
+`qemu+ssh://<you>@<host>.labtwo/system`, with the host claimed.
 
 Windows 11 Setup's TPM 2.0 and Secure Boot checks are skipped
 (`LabConfig` in `autounattend.xml`), so this VM boots as the Server one
 does: SeaBIOS, MBR, no TPM.
 
-### The evaluation clock
+## The evaluation clock
 
 `check-eval-expiry.sh` asks Windows (`slmgr`) when the evaluation runs
 out: 180 days for Windows Server, 90 for Windows 11 Enterprise LTSC.
 
 - When expiry is near, `slmgr /rearm` and a reboot reset the clock once.
-  Then re-take the snapshot.
+  Then re-take the snapshot (a local guest).
 - After that, `destroy-vm.sh` and `create-vm.sh` again. The install is
   unattended.
+- A clone on a lab host starts with the evaluation where its store image
+  left it; a new clone does not reset it.
 
 ## Runs
 
@@ -163,9 +228,10 @@ three pairs:
 
 ## Mounting by hand
 
-`eval "$(../minio/up.sh)"` starts a MinIO and prints its address as the
-VM sees it (`ICBFS_MINIO_VM_ENDPOINT`), its bucket and its keys.
-`../minio/down.sh` removes it.
+`eval "$(../minio/up.sh)"` readies the MinIO guest and a bucket on it,
+and prints its address as the VM sees it (`ICBFS_MINIO_VM_ENDPOINT`), its
+bucket and its keys. `../minio/down.sh` deletes the bucket; the guest
+stays.
 
 - A drive letter mounted in one SSH session is visible only in that logon
   session. Mount, use, and unmount within one `ssh` command:
