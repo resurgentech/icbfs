@@ -86,6 +86,24 @@ type seqSnap struct {
 	all uint64
 }
 
+// beginBulk has every key's sequence number held until the pass is over
+// (MC-34, MC-40).
+func (c *Copy) beginBulk() struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.bulk++
+	return struct{}{}
+}
+
+func (c *Copy) endBulk(struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.bulk--
+	for k := range c.seq {
+		c.settle(k)
+	}
+}
+
 func (c *Copy) snapSeq() seqSnap {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -111,6 +129,7 @@ func (c *Copy) confirmListed(ctx context.Context, s objstore.Store, prefix strin
 	if c.Off() {
 		return res, ErrNotHeld
 	}
+	defer c.endBulk(c.beginBulk())
 	snap := c.snapSeq()
 	lower, first := prefix, true // rows from lower (inclusive on the first page) are this page's
 	pages := 0

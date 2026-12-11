@@ -89,7 +89,9 @@ type Copy struct {
 	off          bool  // turned itself off (MC-8)
 	told         map[string]bool
 	seqAll       uint64            // moved by "forget everything" and an erase by prefix
-	seq          map[string]uint64 // a key's sequence number: moved by a write or a forget (MC-21, MC-32)
+	seq          map[string]uint64 // a key's sequence number: moved by a write or a forget (MC-21, MC-32); held only while something is under way for the key (MC-40)
+	reading      map[string]int    // the reads under way, which hold their key's sequence number (MC-40)
+	bulk         int               // the bulk passes under way, which hold every key's (MC-34, MC-40)
 	inFlight     map[string]int    // the writes under way (MC-21)
 	wasConfirmed map[string]int    // writes under way of a row that was Confirmed (MC-22, MC-38)
 	failures     int64             // rows not kept (MC-9)
@@ -163,7 +165,7 @@ func Open(dir string, s Stamp, opts Options) (*Copy, error) {
 		return nil, ErrRefused
 	}
 	c := &Copy{path: path, lock: lock, opts: opts, refs: 1, stamp: s.String(),
-		told: map[string]bool{}, seq: map[string]uint64{}, inFlight: map[string]int{}, wasConfirmed: map[string]int{}}
+		told: map[string]bool{}, seq: map[string]uint64{}, reading: map[string]int{}, inFlight: map[string]int{}, wasConfirmed: map[string]int{}}
 	if err := c.openFile(); err != nil {
 		// MC-3: set aside, at most one kept, and a new one made.
 		c.closeDB()
@@ -431,7 +433,7 @@ func (c *Copy) MarkNotConfirmed(keys ...string) {
 
 func (c *Copy) markNotConfirmed(keys ...string) {
 	for _, k := range keys {
-		c.seq[k]++
+		c.bump(k)
 		if c.off || c.db == nil {
 			continue
 		}
@@ -446,10 +448,7 @@ func (c *Copy) markNotConfirmed(keys ...string) {
 func (c *Copy) MoveTerm() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for k := range c.seq {
-		c.seq[k]++
-	}
-	c.seqAll++
+	c.seqAll++ // moves every key's number, held or not
 	if c.off || c.db == nil {
 		return nil
 	}
@@ -478,6 +477,28 @@ func (c *Copy) Seq(key string) uint64 {
 
 func (c *Copy) seqOf(key string) uint64 { return c.seq[key] + c.seqAll<<32 }
 
+// held says something is under way that may compare key's sequence number
+// with the one it took: a write, a read, or a bulk pass (MC-40).
+func (c *Copy) held(key string) bool {
+	return c.inFlight[key] > 0 || c.reading[key] > 0 || c.bulk > 0
+}
+
+// bump moves key's sequence number, if anything under way could compare it
+// (a number nobody holds is not kept: MC-40). Called with mu held.
+func (c *Copy) bump(key string) {
+	if c.held(key) {
+		c.seq[key]++
+	}
+}
+
+// settle drops key's sequence number once nothing under way holds it (MC-40).
+// Called with mu held.
+func (c *Copy) settle(key string) {
+	if !c.held(key) {
+		delete(c.seq, key)
+	}
+}
+
 // Terms are the file's term now and the one the last run left ("trust
 // what you hold", MC-31, is 1c's: rows at the previous term become
 // Confirmed).
@@ -492,14 +513,9 @@ func (c *Copy) erase(key string, prefix bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if prefix {
-		for k := range c.seq {
-			if len(k) >= len(key) && k[:len(key)] == key {
-				c.seq[k]++
-			}
-		}
-		c.seqAll++
+		c.seqAll++ // moves every key's number, held or not
 	} else {
-		c.seq[key]++
+		c.bump(key)
 	}
 	if c.off || c.db == nil {
 		return

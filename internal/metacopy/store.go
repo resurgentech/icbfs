@@ -73,16 +73,29 @@ func (r Row) object() *objstore.Object {
 
 func (r Row) reader() io.ReadCloser { return io.NopCloser(bytes.NewReader(r.Body)) }
 
-// begin takes key's row and sequence number for a read.
+// begin takes key's row and sequence number for a read, which holds the
+// number until the read's finish (MC-40).
 func (s *Store) begin(key string) (Row, bool, uint64, bool) {
 	c := s.Copy
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.reading[key]++
 	if c.off {
 		return Row{}, false, 0, false
 	}
 	r, ok := c.get(key)
 	return r, ok, c.seqOf(key), true
+}
+
+// finish ends the read begin started.
+func (s *Store) finish(key string) {
+	c := s.Copy
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.reading[key]--; c.reading[key] <= 0 {
+		delete(c.reading, key)
+	}
+	c.settle(key)
 }
 
 func (s *Store) keep(r Row, seq uint64) {
@@ -137,6 +150,7 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, *objstore.O
 		return s.Store.Get(ctx, key)
 	}
 	r, held, seq, on := s.begin(key)
+	defer s.finish(key)
 	if ModeOf(ctx) == WhatYouHold && (!on || !held || !r.Gone && !r.HasBody) {
 		return nil, nil, ErrNotHeld // never a request (MC-14)
 	}
@@ -220,6 +234,7 @@ func (s *Store) Head(ctx context.Context, key string) (*objstore.Object, error) 
 		return s.Store.Head(ctx, key)
 	}
 	r, held, seq, on := s.begin(key)
+	defer s.finish(key)
 	mode := ModeOf(ctx)
 	if !on {
 		if mode == WhatYouHold {
@@ -268,6 +283,7 @@ func (s *Store) GetIfChanged(ctx context.Context, key, etag string) (io.ReadClos
 		return s.Store.GetIfChanged(ctx, key, etag)
 	}
 	r, held, seq, on := s.begin(key)
+	defer s.finish(key)
 	if ModeOf(ctx) == WhatYouHold { // never a request (MC-14)
 		switch {
 		case !on || !held || !r.Gone && !r.HasBody:
@@ -360,6 +376,7 @@ func (s *Store) endWrite(key string, seq uint64, row *Row, err *error) {
 	if r == nil && *err == nil && row != nil && c.seqOf(key) == seq {
 		c.put(*row, true) // a later write or a forget of the key wins (MC-32)
 	}
+	c.settle(key)
 	c.mu.Unlock()
 	if r != nil {
 		panic(r)
