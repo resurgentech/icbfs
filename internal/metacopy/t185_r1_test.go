@@ -33,6 +33,9 @@ func TestR1_FullDiskRefuses(t *testing.T) {
 	refused := func(t *testing.T, c *Copy, s *Store, m *testStore) {
 		t.Helper()
 		c.failLower, c.failRow, c.failErase, c.failCommit = nil, nil, nil, nil
+		if stopped.Load() == 0 {
+			t.Fatal("a full disk did not stop the program")
+		}
 		if !c.DiskFull() {
 			t.Fatal("a write that met a full disk left the copy answering")
 		}

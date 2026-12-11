@@ -156,10 +156,12 @@ func Open(dir string, s Stamp, opts Options) (*Copy, error) {
 		return c, nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		stopIfFull(path, err)
 		return nil, err
 	}
 	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
+		stopIfFull(path, err)
 		return nil, err
 	}
 	if err := tryLock(lock); err != nil {
@@ -172,6 +174,13 @@ func Open(dir string, s Stamp, opts Options) (*Copy, error) {
 	c := &Copy{path: path, lock: lock, opts: opts, refs: 1, stamp: s.String(),
 		told: map[string]bool{}, seq: map[string]uint64{}, reading: map[string]int{}, inFlight: map[string]int{}, wasConfirmed: map[string]int{}}
 	if err := c.openFile(); err != nil {
+		if stopIfFull(path, err) {
+			// A full disk at the open stops the program too: a good file is
+			// not set aside for it.
+			c.closeDB()
+			unlock(lock)
+			return nil, ErrDiskFull
+		}
 		// MC-3: set aside, at most one kept, and a new one made.
 		c.closeDB()
 		aside := path + ".aside"
@@ -180,6 +189,7 @@ func Open(dir string, s Stamp, opts Options) (*Copy, error) {
 		os.Remove(path + "-wal")
 		os.Remove(path + "-shm")
 		if err := c.openFile(); err != nil {
+			stopIfFull(path, err)
 			c.closeDB()
 			unlock(lock)
 			return nil, err
@@ -308,23 +318,46 @@ func (c *Copy) tell(what, msg string) {
 	}
 }
 
-// ErrDiskFull is every operation's answer once a write to the copy's
-// database failed because the disk is full (MC-9, as the owner changed it
-// on 2026-12-11: "refuse operations"): the operation that needed the write
-// and every one after it in this open, with no request to the store. No
-// row is skipped and nothing is tried again: the way back is space freed
-// and a new open.
+// ErrDiskFull is a full disk under the copy's database (MC-9, the owner's
+// rule of 2026-12-11). The program stops there (stop), so no caller sees
+// this in a running program and none needs to handle it. Where stop is
+// replaced (tests), it is the answer of the operation that met the full
+// disk and of every one after it, with no request to the store.
 var ErrDiskFull = errors.New("metacopy: the local copy's disk is full: every operation is refused until space is freed and the program is started again")
 
-// refuse notes the full disk: from here every operation through the copy
-// is ErrDiskFull (MC-9). Called with mu held.
+// stop ends the program. A full disk stops everything (the owner's rule of
+// 2026-12-11: "If the disk is full, everything stops. That is at start,
+// during run, at the end… you crash, whatever"). Nothing is saved and no
+// clean shutdown is recorded, so the next start trusts nothing the copy
+// holds (MC-4). Tests replace it, and then every operation is ErrDiskFull.
+var stop = func(msg string) {
+	fmt.Fprintln(os.Stderr, msg)
+	os.Exit(1)
+}
+
+func fullMsg(path string, err error) string {
+	return "icbfs: the disk that holds the local copy " + path + " is full: stopping the program. Free space and start it again: " + err.Error()
+}
+
+// stopIfFull stops the program when err is a full disk.
+func stopIfFull(path string, err error) bool {
+	if !isDiskFull(err) {
+		return false
+	}
+	stop(fullMsg(path, err))
+	return true
+}
+
+// refuse is the one thing a full disk does: the program is told and stops
+// (MC-9). Called with mu held.
 func (c *Copy) refuse(err error) {
 	if c.full {
 		return
 	}
 	c.full = true
 	c.failures++
-	c.tell("full", "the local copy "+c.path+" is on a full disk: every operation is refused until space is freed and the program is started again: "+err.Error())
+	c.tell("full", fullMsg(c.path, err))
+	stop(fullMsg(c.path, err))
 }
 
 // DiskFull reports whether the copy refuses every operation (ErrDiskFull).

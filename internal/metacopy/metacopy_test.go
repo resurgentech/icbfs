@@ -8,12 +8,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/resurgentech/icbfs/internal/objstore"
 )
 
 var stampA = Stamp{Store: "s3://bucket", Filesystem: "fs1-root-docs"}
+
+// stopped counts the times a full disk stopped the program. In tests the
+// process goes on, and what it does after is ErrDiskFull.
+var stopped atomic.Int64
+
+func init() { stop = func(string) { stopped.Add(1) } }
 
 func openCopy(t *testing.T, dir string) (*Copy, *Store, *testStore) {
 	t.Helper()
@@ -232,8 +239,12 @@ func TestMC09_DiskFullRefuses(t *testing.T) {
 	read(t, s, check, "fs1-a.metadata")
 	m.set("fs1-a.metadata", []byte("md2"))
 	c.failRow = func(string) error { return errDiskFull }
+	before := stopped.Load()
 	if _, err := read(t, s, check, "fs1-a.metadata"); !errors.Is(err, ErrDiskFull) {
 		t.Fatalf("the read whose row could not be kept: %v, want ErrDiskFull", err)
+	}
+	if stopped.Load() != before+1 {
+		t.Fatal("a full disk did not stop the program")
 	}
 	c.failRow = nil
 	if _, ok := c.Get("fs1-a.metadata"); ok {
