@@ -303,8 +303,16 @@ func (s *Store) GetIfChanged(ctx context.Context, key, etag string) (io.ReadClos
 		}
 		return nil, nil, false, err
 	case !changed:
-		if held && r.ETag == etag {
+		switch {
+		case held && r.ETag == etag:
 			s.keep(r, seq)
+		case held:
+			// The store is unchanged at the caller's tag, not the row's: the
+			// row is behind. A row held Confirmed was a wrong mark (MC-38).
+			if r.Confirmed {
+				s.Copy.wrongMark(key)
+			}
+			s.notConfirmed(key)
 		}
 		return nil, nil, false, nil
 	}
