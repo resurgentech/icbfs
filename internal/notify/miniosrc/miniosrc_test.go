@@ -9,43 +9,23 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
-	"github.com/resurgentech/icbfs/internal/testutil"
-	"github.com/resurgentech/icbfs/internal/testutil/minioimage"
+	"github.com/resurgentech/icbfs/internal/testutil/miniotest"
 )
 
-// TestMinIOSourceReceivesRealNotification: against a MinIO container, a
+// TestMinIOSourceReceivesRealNotification: against the run's MinIO, a
 // real write produces a real notification.
 func TestMinIOSourceReceivesRealNotification(t *testing.T) {
 	ctx := context.Background()
 
-	container, err := minioimage.Run(ctx)
-	if err != nil {
-		t.Fatalf("start minio container: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := container.Terminate(context.Background()); err != nil {
-			t.Logf("terminate minio container: %v", err)
-		}
-	})
-
-	endpoint, err := container.ConnectionString(ctx)
-	if err != nil {
-		t.Fatalf("get minio connection string: %v", err)
-	}
-
-	client, err := minio.New(endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(container.Username, container.Password, ""),
+	_, srv := miniotest.Start(t)
+	client, err := minio.New(strings.TrimPrefix(srv.Endpoint, "http://"), &minio.Options{
+		Creds:  credentials.NewStaticV4(srv.AccessKey, srv.SecretKey, ""),
 		Secure: false,
 	})
 	if err != nil {
 		t.Fatalf("new minio client: %v", err)
 	}
-
-	const bucket = "icbfs-notify-test"
-	testutil.RetryUntilReady(t, time.Minute, func() error {
-		return client.MakeBucket(ctx, bucket, minio.MakeBucketOptions{})
-	})
-
+	bucket := srv.Bucket
 	const prefix = "0000-"
 	src := New(ctx, client, bucket, prefix)
 	t.Cleanup(func() { src.Close() })
