@@ -1,0 +1,70 @@
+# Shared by the VM-test template recipes (fuse.sh, multi.sh, minio.sh): run as
+# `bot` on a build VM (README.md in this folder has the flow). Sourced, not run.
+# shellcheck shell=bash
+
+die() { echo "${0##*/}: $*" >&2; exit 1; }
+
+[[ $(id -un) == bot ]] || die "run as bot"
+
+export DEBIAN_FRONTEND=noninteractive
+
+# Go for the recipes that need it (1.27.0, the version test/linux/cloud-init.yaml installs).
+GO_VERSION=1.27.0
+GO_SHA256=675c26c449cbb18fc24b74650de1eabbae6e16f64326fd85a283fb3b58280685
+
+# fetch URL SHA256 FILE: download and check, or exit.
+fetch() {
+  local url=$1 sum=$2 file=$3
+  curl -fsSL --retry 3 -o "$file" "$url"
+  echo "$sum  $file" | sha256sum -c - >/dev/null || die "checksum of $url differs"
+}
+
+# apt_install PACKAGE...: from the Ubuntu archive, as the cloud-init lists do.
+apt_install() {
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq "$@"
+}
+
+# install_go: the go.dev tarball in /usr/local/go, with go and gofmt in /usr/local/bin.
+install_go() {
+  if [[ -x /usr/local/go/bin/go ]] && /usr/local/go/bin/go version | grep -q "go${GO_VERSION} "; then
+    return
+  fi
+  local t
+  t=$(mktemp -d)
+  fetch "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" "$GO_SHA256" "$t/go.tgz"
+  sudo rm -rf /usr/local/go
+  sudo tar -C /usr/local -xzf "$t/go.tgz"
+  sudo ln -sf /usr/local/go/bin/go /usr/local/bin/go
+  sudo ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+  rm -rf "$t"
+}
+
+# remove_go: the toolchain, its links, and bot's module and build caches.
+remove_go() {
+  if [[ -x /usr/local/go/bin/go ]]; then
+    /usr/local/go/bin/go clean -modcache -cache 2>/dev/null || true
+  fi
+  sudo rm -rf /usr/local/go /usr/local/bin/go /usr/local/bin/gofmt "$HOME/go" "$HOME/.cache/go-build"
+}
+
+# enable_timesyncd: the guest keeps its clock (MinIO's signatures and the tests' times need it).
+enable_timesyncd() {
+  dpkg -s systemd-timesyncd >/dev/null 2>&1 || apt_install systemd-timesyncd
+  sudo systemctl enable --now systemd-timesyncd
+}
+
+# clean_home: what no clone may share, then the checks that it is gone.
+clean_home() {
+  rm -rf "$HOME/.docker" "$HOME/.gitconfig" "$HOME/.config/git" "$HOME/.git-credentials" \
+    "$HOME/.bash_history" "$HOME/.lesshst" "$HOME/.viminfo" "$HOME/.wget-hsts" \
+    "$HOME/.python_history" "$HOME/.sudo_as_admin_successful" "$HOME/.config/go" "$HOME/.netrc"
+  local extra
+  extra=$(find "$HOME/.ssh" -type f ! -name authorized_keys 2>/dev/null || true)
+  [[ -z $extra ]] || die "other files under ~/.ssh: $extra"
+  extra=$(find "$HOME" -maxdepth 1 \( -name '.env' -o -name '.env.*' -o -name 'id_*' -o -name '*.pem' -o -name '*.key' -o -name '*.token' \) 2>/dev/null || true)
+  [[ -z $extra ]] || die "secrets-looking files in ~: $extra"
+  [[ ! -e /home/packer ]] || die "/home/packer exists"
+  ! id ubuntu >/dev/null 2>&1 || die "the user ubuntu exists"
+  sudo apt-get clean
+}

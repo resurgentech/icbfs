@@ -56,4 +56,44 @@ of its tree at main with `icbfs/` filled in; the tree is removed again and the
 build cache cleared. Not in it: `gh`, `protoc` and code generators, Node, GTK
 headers.
 
-<!-- Further templates (fuse, multi, minio) get a paragraph here each. -->
+## The VM-test templates
+
+The guests the VM-test scripts create for themselves on `ICBFS_VM_HOST`
+(`test/vm/target.sh`, `vm_image_for`) are clones of these three, each made with
+`--playbook rotate_bot.yml` and reached as `bot` at `<vm>.<host>.vmtool`. Each is
+built from `ubuntu2604.qcow2` by its script (`lib.sh` holds what they share:
+the Go download with its checksum, timesyncd, the clean and its checks). Their
+contents follow the cloud-init lists the local guests use, with `bot` in place
+of `ubuntu`; none has a `ubuntu` user, a workstation key or `packer`.
+
+### icbfs-fuse-v2
+
+The guest of the `test/linux` runs (`icbfs-fuse-test`, `icbfs-fuse-test-2`).
+Built by `fuse.sh` (`install`, `build`, `clean`, `all`, `versions`) on a build
+VM of `--disk-size 30 --memory 4` (the base's 10 GB is too small for Go, Docker,
+xfstests and their build). It holds `test/linux/cloud-init.yaml`'s packages,
+Go 1.27.0 in `/usr/local/go` (with `go` and `gofmt` in `/usr/local/bin`), Docker
+enabled with `bot` in its group, `systemd-timesyncd` enabled, and, as `bot`
+under `/home/bot` where the runners look, xfstests at the revision
+`run-xfstests.sh` pins (its build dependencies installed, and the
+`~/.xfstests-deps` marker that skips its apt step) and cthon04 at the revision
+`run-cthon.sh` pins, both built. A runner rebuilds either only if its pin moves.
+
+### icbfs-multi-v2
+
+The machines of `test/multi` (`icbfs-multi-1`, `-2`, ...). Built by `multi.sh`
+(`install`, `clean`, `all`, `versions`) on a build VM of `--memory 2`. It holds
+`test/multi/cloud-init.yaml`'s packages and nothing else: the runner copies
+icbfs and `fsstress` in itself.
+
+### icbfs-minio-v2
+
+The throwaway S3 server of `test/minio` (the guest `icbfs-minio`). Built by
+`minio.sh` (`install`, `clean`, `all`, `versions`) on a build VM of
+`--memory 6` (the compile was OOM-killed at 2). MinIO no longer publishes
+binaries (dl.min.io answers 410), so the script builds its last release tag
+(`MINIO_TAG`) from source with Go 1.27.0 and removes Go and the sources again.
+`minio.service` runs it as `minio-user` on `0.0.0.0:9000` (console `:9001`),
+data in `/var/lib/minio`, with the test keys `test/minio/lib.sh` defaults to;
+`systemd-timesyncd` is enabled. `minio --version` says `DEVELOPMENT.GOGET`: the
+version is the tag the script checks out.
