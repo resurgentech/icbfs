@@ -6,6 +6,7 @@
 /test/linux/work/
 /test/multi/work/
 /test/metadata/work/
+/test/vm/work/
 /ROADMAP.md
 /.env.aws
 /.env.azure
