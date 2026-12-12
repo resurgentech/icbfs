@@ -31,32 +31,43 @@ guest and start a shut-off one:
 
 | guest | store image | memory GiB | vCPUs |
 |---|---|---|---|
-| `icbfs-fuse-test`, `icbfs-fuse-test-*` | `icbfs-fuse-test.qcow2` | 4 | 2 |
-| `icbfs-multi-*` (test/multi) | `icbfs-multi.qcow2` | 1 | 1 |
-| `icbfs-minio` (test/minio) | `icbfs-minio.qcow2` | 2 | 1 |
+| `icbfs-fuse-test`, `icbfs-fuse-test-*` | `icbfs-fuse-v2` | 4 | 2 |
+| `icbfs-multi-*` (test/multi) | `icbfs-multi-v2` | 1 | 1 |
+| `icbfs-minio` (test/minio) | `icbfs-minio-v2` | 2 | 1 |
 
-with `vmtool create <host>/<name> <image> --no-wait --pool
-${ICBFS_VM_POOL:-nvme-thin} --memory <m> --vcpus <n>`. No `--disk-size`,
-so create does not log in to grow the disk; no `--firmware`, so the
-images boot under vmtool's default (EFI; `ICBFS_VM_LINUX_FIRMWARE` names
-another). `ICBFS_VM_POOL` defaults to `nvme-thin`. The images are Ubuntu
-26.04 with a `ubuntu` user holding the key, passwordless `sudo`, and
-cloud-init's packages. A run never creates a guest in this machine's
-libvirt.
+with `vmtool create <host>/<name> <image> --playbook rotate_bot.yml
+--pool ${ICBFS_VM_POOL:-nvme-thin} --memory <m> --vcpus <n>` (and
+`--comment "$ICBFS_VM_COMMENT"` when that is set), and no `--no-wait`:
+create waits for the guest's address and SSH, gives it a `bot` key of
+its own with `rotate_bot.yml`, and reboots it. No `--disk-size`; no
+`--firmware`, so the images boot under vmtool's default (EFI;
+`ICBFS_VM_LINUX_FIRMWARE` names another). `ICBFS_VM_POOL` defaults to
+`nvme-thin`. The images are the `-v2` templates in the store, built as
+`bot` from Ubuntu 26.04 by the recipes in
+[test/images](../images/README.md), which also builds `icbfs-ci-v2`, the
+gate template the modules' `just ci` runs on. They hold cloud-init's
+packages and passwordless `sudo` for `bot`, and no `ubuntu` user or
+workstation key. A run never creates a guest in this machine's libvirt.
 
-The fuse image carries xfstests and cthon04 already built, at the
-revisions `run-xfstests.sh` (`XFSTESTS_REV`) and `run-cthon.sh`
-(`CTHON_REV`) pin. When a pin moves, the image is rebuilt and pushed
-again; until then the first xfstests or Connectathon run on a clone
-rebuilds at the new revision there. The multi-machine workloads copy
-fsstress and cthon04 from this VM, and print SKIP for either on a VM
-where it has not been built.
+The fuse image carries xfstests and cthon04 already built under
+`/home/bot`, at the revisions `run-xfstests.sh` (`XFSTESTS_REV`) and
+`run-cthon.sh` (`CTHON_REV`) pin. When a pin moves, the image is rebuilt
+(`test/images/fuse.sh`) and pushed again as the next version; until then
+the first xfstests or Connectathon run on a clone rebuilds at the new
+revision there. The multi-machine workloads copy fsstress and cthon04
+from this VM, and print SKIP for either on a VM where it has not been
+built.
 
-**SSH** is the key already in the guest, as `ubuntu`:
-`~/.ssh/id_ed25519`, or the private key `ICBFS_VM_SSH_KEY` names (a
-trailing `.pub` is dropped), through `vmtool tunnel <host>/<name>` as
-the ProxyCommand. Not `vmtool ssh` or `vmtool exec`: those log in as the
-image's packer user, which the scripts never use.
+**SSH** to a lab Linux guest is `bot` at `<name>.<host>.vmtool`, through
+the block `vmtool ssh-config` prints (`User bot`, the key vmtool keeps
+for that guest, `BatchMode yes`, `vmtool tunnel <host>/<name>` as the
+ProxyCommand). The scripts write the block to `test/vm/work/ssh-config`
+once a run and use `ssh -F` and `scp -F`; nothing edits
+`~/.ssh/config`. By hand, write `vmtool ssh-config` to a file and run
+`ssh -F <file> icbfs-fuse-test.<host>.vmtool`. `ICBFS_VM_SSH_KEY`
+(default `~/.ssh/id_ed25519`; a trailing `.pub` is dropped) is the key
+for Windows guests and guests in your own libvirt only. Not `vmtool ssh`
+or `vmtool exec`.
 
 **A screenshot** of a lab guest is `vmtool screenshot <host>/<name>
 <file>`.
@@ -85,7 +96,10 @@ Requirements: libvirt and `virt-install`, and an SSH key at
 
 ## On either
 
-- Log in as `ubuntu`, with key auth and passwordless `sudo`.
+- A lab guest's login is `bot`, home `/home/bot`; a guest in your own
+  libvirt has the `ubuntu` user `create-vm.sh` makes. Both have key auth
+  and passwordless `sudo`. The scripts take the home from the target
+  (`vm_target_home` in `test/vm/target.sh`).
 - `work/` (gitignored) holds downloads and each run's logs.
 - Every run first sets the VM's clock to the host's and lets timesyncd
   make its first correction (`sync_vm_clock` in `lib.sh`). A freshly
@@ -133,7 +147,7 @@ It needs about 13 GB free on the VM.
 ## Notes
 
 - The mount must be under a path every test uid can traverse.
-  `/home/ubuntu` is `0750`, so pjdfstest mounts under `/mnt`.
+  The login's home is `0750`, so pjdfstest mounts under `/mnt`.
 - The mount also needs `-allow-other`. Without it, FUSE refuses every uid
   but the mounting one, whatever the modes say.
 - For a guest in your own libvirt, a `clean-base` snapshot (`virsh

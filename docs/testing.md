@@ -394,21 +394,28 @@ The VMs are guests on a lab host (a veritech), described in
   that host (unset: this machine's own libvirt).
 - The scripts do not claim the host: claim it and wait until it is
   usable first; they say so when vmtool cannot reach it.
-- A missing guest is created from its store image as a thin clone:
-  `vmtool create --no-wait --pool ${ICBFS_VM_POOL:-nvme-thin}`, with no
-  `--disk-size`. The images are `icbfs-fuse-test.qcow2`,
-  `icbfs-multi.qcow2`, `icbfs-minio.qcow2` (Linux, vmtool's default
-  firmware), and `icbfs-win11-test.qcow2` and `icbfs-winfsp-test.qcow2`
-  (`--firmware bios`). Its way back is delete and create again.
-- SSH is the key already in the guest (`ICBFS_VM_SSH_KEY`, default
-  `~/.ssh/id_ed25519`) through `vmtool tunnel` as the ProxyCommand; a
-  screenshot is `vmtool screenshot`.
+- A missing guest is created from its store image as a thin clone in
+  `${ICBFS_VM_POOL:-nvme-thin}`, with no `--disk-size`. The Linux images
+  are the `-v2` templates `icbfs-fuse-v2`, `icbfs-multi-v2` and
+  `icbfs-minio-v2` (vmtool's default firmware), created with
+  `--playbook rotate_bot.yml` and no `--no-wait`, so each clone has a
+  `bot` key of its own; the fourth, `icbfs-ci-v2`, is the gate template
+  the modules' `just ci` runs on. Their build recipes are
+  [test/images](../test/images/README.md). The Windows images are
+  `icbfs-win11-test.qcow2` and `icbfs-winfsp-test.qcow2`
+  (`--firmware bios`). A guest's way back is delete and create again.
+- SSH to a Linux guest is `bot` at `<name>.<host>.vmtool` through the
+  block `vmtool ssh-config` prints (the scripts write it to a file and
+  use `ssh -F`); its paths are under `/home/bot`. `ICBFS_VM_SSH_KEY`
+  (default `~/.ssh/id_ed25519`) is for Windows guests and guests in this
+  machine's own libvirt only, through `vmtool tunnel` as the
+  ProxyCommand. A screenshot is `vmtool screenshot`.
 
 Every VM run makes a bucket of its own on the MinIO guest
 (`test/minio/with-minio.sh`) and deletes it afterwards, however the run
 ends, so Linux and Windows runs can go at the same time. The guest is
 `ICBFS_MINIO_VM`, by default `$ICBFS_VM_HOST/icbfs-minio`, created from
-`icbfs-minio.qcow2` when missing and started when shut off; it outlives
+`icbfs-minio-v2` when missing and started when shut off; it outlives
 the run, and each run sets its clock to this machine's. A run has two
 endpoints: `ICBFS_MINIO_ENDPOINT` is this machine's end of an `ssh -N -L`
 forward through the vmtool tunnel to the guest's `127.0.0.1:9000`, and
