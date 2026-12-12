@@ -20,13 +20,15 @@ export PATH="$FAKE:$PATH"
 export ICBFS_TEST_HOME="$T/home"
 export ICBFS_VM_SSH_KEY="$T/id_ed25519"
 mkdir -p "$ICBFS_TEST_HOME"
+# The ssh config a run writes from vmtool ssh-config (test/vm/target.sh).
+SSHCFG="$ICBFS_TEST_HOME/test/vm/work/ssh-config"
 
 export FAKE_STATE="$T/state"
 mkdir -p "$FAKE_STATE"
 # A guest's state is $FAKE_STATE/<name> once a call has changed it, else
 # the default the case sets. sleep is a no-op, so the waits run at once.
 #
-# vmtool: info, inventory, list, tunnel, start, stop, create, delete,
+# vmtool: info, inventory, ssh-config, list, tunnel, start, stop, create, delete,
 # screenshot. FAKE_VMTOOL_ERROR=<code> fails every call with that code;
 # FAKE_VMTOOL_STATE is what info says (default running); FAKE_VMTOOL_MISSING
 # lists names info answers not_found for; FAKE_VMTOOL_LIST is list's
@@ -50,6 +52,7 @@ state() {
 }
 case "$1" in
 inventory) cat "$FAKE_INVENTORY" ;;
+ssh-config) echo '{"config":"Host *.vmtool\n  User bot\n  BatchMode yes\n"}' ;;
 info)
   s="$(state)"
   if [ "$s" = missing ]; then
@@ -153,13 +156,24 @@ run() {
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test)
 run test/linux/lib.sh 'ip=$(vm_ip) && ssh_vm "$ip" true'
 if [ $rc = 0 ] && called "^vmtool --json info veritech02/icbfs-fuse-test" && ! called "^virsh" &&
-  grep "^ssh " "$FAKE_LOG" | grep -q "ProxyCommand=.*vmtool tunnel veritech02/icbfs-fuse-test" &&
-  grep "^ssh " "$FAKE_LOG" | grep -q "BatchMode=yes" &&
-  grep "^ssh " "$FAKE_LOG" | grep -q -- "-i $ICBFS_VM_SSH_KEY " &&
-  grep "^ssh " "$FAKE_LOG" | grep -q "ubuntu@192.168.122.50 true" &&
+  grep "^ssh " "$FAKE_LOG" | grep -q -- "-F $SSHCFG " &&
+  grep "^ssh " "$FAKE_LOG" | grep -q "bot@icbfs-fuse-test.veritech02.vmtool true" &&
+  ! grep "^ssh " "$FAKE_LOG" | grep -q "ubuntu@" &&
+  ! grep "^ssh " "$FAKE_LOG" | grep -q -e "ProxyCommand" -e " -i " &&
+  grep -q "User bot" "$SSHCFG" &&
   grep -q "cwd $VMTOOL_DIR" "$FAKE_LOG.cwd"; then
-  pass "veritech02/icbfs-fuse-test: vmtool info, a ProxyCommand through vmtool tunnel, no virsh"
+  pass "veritech02/icbfs-fuse-test: ssh -F the vmtool ssh-config file as bot@icbfs-fuse-test.veritech02.vmtool; no ubuntu@, no key, no ProxyCommand"
 else fail "veritech02/icbfs-fuse-test: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test)
+run test/linux/lib.sh 'ip=$(vm_ip) && ssh_vm "$ip" true && scp_to_vm "$ip" /etc/hostname /tmp/x && scp_from_vm "$ip" /tmp/y "$ICBFS_TEST_HOME/y"; echo "H=$VM_HOME $VM_SRC"'
+if [ $rc = 0 ] && [ "$(grep -c "^vmtool --json ssh-config" "$FAKE_LOG")" = 1 ] &&
+  grep "^scp " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .* /etc/hostname bot@icbfs-fuse-test.veritech02.vmtool:/tmp/x" &&
+  grep "^scp " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .* bot@icbfs-fuse-test.veritech02.vmtool:/tmp/y " &&
+  ! grep "^scp " "$FAKE_LOG" | grep -q "ubuntu@" && ! called "ProxyCommand" &&
+  [ "$(cat "$T/out")" = "H=/home/bot /home/bot/icbfs-test" ]; then
+  pass "a run writes the ssh config once; scp and scp_from_vm use it with bot@<name>.<host>.vmtool; the guest's home is /home/bot"
+else fail "remote linux scp: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_VM_HOST=veritech02)
 run test/linux/lib.sh 'echo "$VM_TARGET"; ip=$(vm_ip) && ssh_vm "$ip" true'
@@ -171,9 +185,16 @@ else fail "bare name with ICBFS_VM_HOST: rc=$rc out=$(cat "$T/out") $(cat "$T/er
 reset; ENVS=()
 run test/linux/lib.sh 'ip=$(vm_ip) && ssh_vm "$ip" true'
 if [ $rc = 0 ] && called "^virsh domifaddr icbfs-fuse-test" && ! called "^vmtool" &&
-  ! grep "^ssh " "$FAKE_LOG" | grep -q ProxyCommand && called "^ssh .*ubuntu@192.168.122.10 true"; then
-  pass "a bare name with no ICBFS_VM_HOST is local virsh, as before"
+  ! grep "^ssh " "$FAKE_LOG" | grep -q ProxyCommand && called "^ssh .*ubuntu@192.168.122.10 true" &&
+  ! called "ssh-config" && ! grep "^ssh " "$FAKE_LOG" | grep -q -- " -F "; then
+  pass "a bare name with no ICBFS_VM_HOST is local virsh, as before: ubuntu@<ip>, no ssh config"
 else fail "bare local name: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=()
+run test/linux/lib.sh 'echo "H=$VM_HOME $VM_SRC"'
+if [ $rc = 0 ] && [ "$(cat "$T/out")" = "H=/home/ubuntu /home/ubuntu/icbfs-test" ]; then
+  pass "a local guest's home is /home/ubuntu"
+else fail "local home: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_TEST_VM=jetfire/icbfs-fuse-test-2)
 run test/linux/lib.sh 'echo "$VM_TARGET"; ip=$(vm_ip) && ssh_vm "$ip" true'
@@ -186,8 +207,9 @@ reset; ENVS=(ICBFS_VM_HOST=veritech02 ICBFS_WIN_VM=veritech04/icbfs-win11-test)
 run test/windows/lib.sh 'ip=$(vm_ip) && ssh_vm "$ip" hostname'
 if [ $rc = 0 ] && called "^vmtool --json info veritech04/icbfs-win11-test" &&
   grep "^ssh " "$FAKE_LOG" | grep -q "ProxyCommand=.*vmtool tunnel veritech04/icbfs-win11-test" &&
-  called "^ssh .*Administrator@192.168.122.50 hostname" && ! called "^virsh"; then
-  pass "an explicit <host>/<name> wins over ICBFS_VM_HOST; Windows logs in as Administrator"
+  called "^ssh .*Administrator@192.168.122.50 hostname" && ! called "^virsh" &&
+  ! called "ssh-config" && grep "^ssh " "$FAKE_LOG" | grep -q -- "-i $ICBFS_VM_SSH_KEY "; then
+  pass "an explicit <host>/<name> wins over ICBFS_VM_HOST; Windows logs in as Administrator with the key, no ssh config"
 else fail "explicit windows target: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_WIN_VM=icbfs-win11-entra ICBFS_VM_HOST=veritech02); inventory jetfire veritech03
@@ -226,18 +248,32 @@ else fail "unreachable host: rc=$rc $(cat "$T/err")"; fi
 reset; ENVS=(ICBFS_VM_HOST=veritech02)
 run test/multi/lib.sh 'ip=$(vm_ip icbfs-multi-1) && ssh_vm "$ip" true && scp_to_vm "$ip" /etc/hostname /tmp/x'
 if [ $rc = 0 ] && called "^vmtool --json info veritech02/icbfs-multi-1" &&
-  grep "^ssh " "$FAKE_LOG" | grep -q "vmtool tunnel veritech02/icbfs-multi-1" &&
-  grep "^scp " "$FAKE_LOG" | grep -q "vmtool tunnel veritech02/icbfs-multi-1" && ! called "^virsh"; then
-  pass "multi: a remote machine's address from vmtool info, its ssh and scp through its own tunnel"
+  grep "^ssh " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .* bot@icbfs-multi-1.veritech02.vmtool true" &&
+  grep "^scp " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .* bot@icbfs-multi-1.veritech02.vmtool:/tmp/x" &&
+  ! called "ubuntu@" && ! called "^virsh"; then
+  pass "multi: a remote machine's address from vmtool info, its ssh and scp as bot at <name>.<host>.vmtool"
 else fail "multi remote: rc=$rc $(cat "$T/err")"; fi
 
+reset; ENVS=()
+run test/multi/lib.sh 'ip=$(vm_ip icbfs-fuse-test) && ssh_vm "$ip" true && scp_from_vm "$ip" "$VM_HOME/cthon04/x" "$ICBFS_TEST_HOME/x"'
+if [ $rc = 0 ] && called "^ssh .*ubuntu@192.168.122.10 true" &&
+  called "^scp .*ubuntu@192.168.122.10:/home/ubuntu/cthon04/x " && ! called "ssh-config"; then
+  pass "multi: a local machine is ubuntu@<ip> and /home/ubuntu, as before"
+else fail "multi local: rc=$rc $(cat "$T/err")"; fi
+
 reset; ENVS=(ICBFS_VM_HOST=veritech02)
-run test/multi/lib.sh 'ip=$(vm_ip icbfs-fuse-test) && scp_from_vm "$ip" /home/ubuntu/xfstests-dev/ltp/fsstress "$ICBFS_TEST_HOME/fsstress"'
-if [ $rc = 0 ] && grep "^scp " "$FAKE_LOG" | grep -q "vmtool tunnel veritech02/icbfs-fuse-test" &&
-  grep "^scp " "$FAKE_LOG" | grep -q "ubuntu@192.168.122.50:/home/ubuntu/xfstests-dev/ltp/fsstress $ICBFS_TEST_HOME/fsstress" &&
+run test/multi/lib.sh 'ip=$(vm_ip icbfs-fuse-test) && scp_from_vm "$ip" "$VM_HOME/xfstests-dev/ltp/fsstress" "$ICBFS_TEST_HOME/fsstress"'
+if [ $rc = 0 ] && grep "^scp " "$FAKE_LOG" | grep -q -- "-F $SSHCFG " &&
+  grep "^scp " "$FAKE_LOG" | grep -q "bot@icbfs-fuse-test.veritech02.vmtool:/home/bot/xfstests-dev/ltp/fsstress $ICBFS_TEST_HOME/fsstress" &&
+  ! grep "^scp " "$FAKE_LOG" | grep -q "ubuntu" &&
   ! grep -nE '^[[:space:]]*scp ' "$REPO/test/multi/run-multi.sh" >/dev/null; then
-  pass "multi: run-multi.sh copies fsstress back with scp_from_vm, through the guest's own tunnel"
+  pass "multi: run-multi.sh copies fsstress back with scp_from_vm, from under /home/bot, as bot at the guest's .vmtool name"
 else fail "multi scp_from_vm: rc=$rc $(cat "$T/err")"; fi
+
+if ! grep -n '/home/ubuntu' "$REPO"/test/linux/lib.sh "$REPO"/test/linux/run-*.sh "$REPO"/test/multi/lib.sh \
+  "$REPO"/test/multi/run-multi.sh "$REPO"/test/minio/lib.sh | grep -v ':[0-9]*:[[:space:]]*#'; then
+  pass "no /home/ubuntu in the linux, multi and minio scripts' code: the guest's home is VM_HOME"
+else fail "a /home/ubuntu is left in a script"; fi
 
 reset; ENVS=()
 (cd "$REPO" && just --list >/dev/null 2>&1 && just --dry-run pjdfstest >"$T/out" 2>&1)
@@ -337,10 +373,17 @@ else fail "remote windows create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test-2 FAKE_VMTOOL_MISSING=icbfs-fuse-test-2 ICBFS_VM_POOL=other-thin)
 script test/linux/wait-for-ssh.sh 60
-if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-test.qcow2 --no-wait --pool other-thin --memory 4 --vcpus 2$" &&
-  grep "^ssh " "$FAKE_LOG" | grep -q "vmtool tunnel veritech02/icbfs-fuse-test-2"; then
-  pass "a missing remote fuse guest is a clone of icbfs-fuse-test.qcow2 (4 GiB, 2 vCPUs, ICBFS_VM_POOL), and SSH is waited for through the tunnel"
+if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v2 --pool other-thin --memory 4 --vcpus 2 --playbook rotate_bot.yml$" &&
+  ! called "create .*--no-wait" && ! called "create .*--comment" && ! called "create .*--ssh-" && ! called "create .*--creds" &&
+  grep "^ssh " "$FAKE_LOG" | grep -q "bot@icbfs-fuse-test-2.veritech02.vmtool"; then
+  pass "a missing remote fuse guest is a clone of icbfs-fuse-v2 (4 GiB, 2 vCPUs, ICBFS_VM_POOL) with --playbook rotate_bot.yml and no --no-wait, and SSH is waited for as bot at its .vmtool name"
 else fail "remote linux create: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test-2 FAKE_VMTOOL_MISSING=icbfs-fuse-test-2 "ICBFS_VM_COMMENT=T192 claim 7")
+script test/linux/wait-for-ssh.sh 60
+if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v2 --pool nvme-thin --memory 4 --vcpus 2 --playbook rotate_bot.yml --comment T192 claim 7$"; then
+  pass "ICBFS_VM_COMMENT is passed to vmtool create as --comment"
+else fail "create comment: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_WIN_VM=icbfs-win11-test)
 run test/windows/lib.sh 'vm_ensure'
@@ -382,11 +425,12 @@ else fail "multi machines: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_VM_HOST=veritech02 "FAKE_VMTOOL_MISSING=icbfs-multi-1 icbfs-multi-2")
 script test/multi/create-vms.sh 2
-if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-multi-1 icbfs-multi.qcow2 --no-wait --pool nvme-thin --memory 1 --vcpus 1$" &&
-  called "^vmtool --json create veritech02/icbfs-multi-2 icbfs-multi.qcow2 --no-wait --pool nvme-thin --memory 1 --vcpus 1$" &&
-  grep "^ssh " "$FAKE_LOG" | grep -q -- "-i $ICBFS_VM_SSH_KEY .*vmtool tunnel veritech02/icbfs-multi-2" &&
+if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-multi-1 icbfs-multi-v2 --pool nvme-thin --memory 1 --vcpus 1 --playbook rotate_bot.yml$" &&
+  called "^vmtool --json create veritech02/icbfs-multi-2 icbfs-multi-v2 --pool nvme-thin --memory 1 --vcpus 1 --playbook rotate_bot.yml$" &&
+  ! called "create .*--no-wait" &&
+  grep "^ssh " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .*bot@icbfs-multi-2.veritech02.vmtool" &&
   none_of "virt-install" "qemu-img" "^virsh" "^sudo"; then
-  pass "create-vms.sh: icbfs-multi-N from icbfs-multi.qcow2 with vmtool create, then SSH with the existing key; no virt-install or qemu-img"
+  pass "create-vms.sh: icbfs-multi-N from icbfs-multi-v2 with vmtool create and rotate_bot.yml, then SSH as bot; no virt-install or qemu-img"
 else fail "multi create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_VM_HOST=veritech02 "FAKE_VMTOOL_LIST=icbfs-multi-1 icbfs-multi-2 icbfs-fuse-test")

@@ -42,6 +42,7 @@ info)
   fi
   ip="192.168.122.60"; [ "$s" = running ] || ip=""
   echo "{\"name\":\"$name\",\"state\":\"$s\",\"ip\":\"$ip\"}" ;;
+ssh-config) echo '{"config":"Host *.vmtool\n  User bot\n  BatchMode yes\n"}' ;;
 start | create) echo running >"$FAKE_STATE/$name" ;;
 esac
 exit 0
@@ -107,11 +108,13 @@ if [ $rc = 0 ] && [[ "$E" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] && [ "$V" = http://
 else fail "endpoints: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
 
 if grep "^ssh " "$FAKE_LOG" | grep -- "-N" | grep -- "-L 127.0.0.1:$port:127.0.0.1:9000" |
-  grep "vmtool tunnel veritech02/icbfs-minio" | grep -q "ubuntu@192.168.122.60"; then
-  pass "the forward is ssh -N -L to the MinIO guest's 127.0.0.1:9000, through vmtool tunnel"
+  grep -- "-F $T/home/test/vm/work/ssh-config " | grep -q "bot@icbfs-minio.veritech02.vmtool" &&
+  ! grep "^ssh " "$FAKE_LOG" | grep -q -e "ubuntu@" -e ProxyCommand -e " -i " &&
+  [ "$(grep -c "^vmtool --json ssh-config" "$FAKE_LOG")" = 2 ]; then
+  pass "the forward is ssh -N -L to the MinIO guest's 127.0.0.1:9000 as bot at icbfs-minio.<host>.vmtool, with the vmtool ssh-config file"
 else fail "forward"; fi
 
-if [ "$(grep "^ssh " "$FAKE_LOG" | grep "ubuntu@192.168.122.60" | grep -c "date -s")" = 2 ] &&
+if [ "$(grep "^ssh " "$FAKE_LOG" | grep "bot@icbfs-minio.veritech02.vmtool" | grep -c "date -s")" = 2 ] &&
   [ "$(grep -c "NTPSynchronized" "$FAKE_LOG")" = 2 ]; then
   pass "each minio_up sets the MinIO guest's clock (date -s, then timesyncd)"
 else fail "clock"; fi
@@ -133,8 +136,9 @@ else fail "docker"; fi
 
 reset; ENVS=(ICBFS_MINIO_VM=veritech03/icbfs-minio FAKE_VMTOOL_STATE=missing)
 run 'minio_up && minio_down'
-if [ $rc = 0 ] && called "^vmtool --json create veritech03/icbfs-minio icbfs-minio.qcow2 --no-wait --pool nvme-thin --memory 2 --vcpus 1$"; then
-  pass "a missing MinIO guest is created from icbfs-minio.qcow2 (ICBFS_MINIO_VM names it)"
+if [ $rc = 0 ] && called "^vmtool --json create veritech03/icbfs-minio icbfs-minio-v2 --pool nvme-thin --memory 2 --vcpus 1 --playbook rotate_bot.yml$" &&
+  ! called "create .*--no-wait"; then
+  pass "a missing MinIO guest is created from icbfs-minio-v2 with rotate_bot.yml and no --no-wait (ICBFS_MINIO_VM names it)"
 else fail "create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_VM_HOST=veritech02)
