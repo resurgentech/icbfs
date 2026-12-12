@@ -68,3 +68,29 @@ clean_home() {
   ! id ubuntu >/dev/null 2>&1 || die "the user ubuntu exists"
   sudo apt-get clean
 }
+
+# sent_dir: the folder this recipe was sent in (the logs of its runs are beside it).
+sent_dir() { (cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P); }
+
+# remove_sent: the last act of `clean`. Removes the folder the recipe was sent
+# in, the run logs beside it included, so no clone holds them. It refuses a
+# folder that is not below ~ and one inside a git checkout, so it cannot delete
+# a working tree.
+remove_sent() {
+  local dir up
+  dir=$(sent_dir)
+  [[ $dir == "$(cd "$HOME" && pwd -P)"/* ]] || die "the sent folder $dir is not below ~; remove it by hand"
+  up=$dir
+  while [[ -n $up ]]; do
+    [[ ! -e $up/.git ]] || die "the sent folder $dir is inside a git checkout ($up); not removed"
+    up=${up%/*}
+  done
+  cd "$HOME" || die "cannot enter ~"
+  rm -rf -- "$dir"
+  echo "clean: removed $dir, the sent folder and its logs"
+}
+
+# sent_note: `all` ends with this; it leaves the folder so its own log can be read.
+sent_note() {
+  echo "all: done. $(sent_dir) and its logs are still here: run '${0##*/} clean' over ssh, not in tmux, to remove them."
+}

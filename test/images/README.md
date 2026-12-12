@@ -25,7 +25,11 @@ authority; this is how it is used here.
    files on the guest. Read those files to see it finish.
 5. Clean what no clone may share (the script's `clean`): shell histories, git and
    Docker credentials, tokens, keys other than bot's `authorized_keys`, the sent
-   tree. Check by hand; nothing else can.
+   tree. Run `clean` last and directly over ssh, not in tmux: its last act
+   removes the folder the script was sent in, with the run logs beside it, so
+   its output must come back over ssh. Send the script in a folder of its own
+   below `~bot` (`all` cleans too but leaves that folder, so its log can be
+   read; `clean` after it removes it). Check by hand; nothing else can.
 6. `vmtool playbook <host>/<name>-build ansible/playbooks/image_reset.yml` (from
    vmtool's checkout), then `vmtool info` until the VM is shut off. Do not boot
    it again before the save.

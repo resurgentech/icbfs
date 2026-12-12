@@ -5,7 +5,7 @@
 #
 #   fuse.sh install     the packages, Go, Docker, timesyncd
 #   fuse.sh build       xfstests and cthon04 under /home/bot, as the runners build them
-#   fuse.sh clean       what no clone may share
+#   fuse.sh clean       what no clone may share; then removes the folder it was sent in
 #   fuse.sh all         the three, in that order
 #   fuse.sh versions    what is in it, one line each
 #
@@ -67,8 +67,8 @@ do_versions() {
 case ${1:-} in
   install) do_install ;;
   build) do_build ;;
-  clean) clean_home ;;
-  all) do_install; do_build; clean_home ;;
+  clean) clean_home; remove_sent ;;
+  all) do_install; do_build; clean_home; sent_note ;;
   versions) do_versions ;;
   *) die "usage: fuse.sh install | build | clean | all | versions" ;;
 esac

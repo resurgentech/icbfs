@@ -4,7 +4,7 @@
 # folder has the flow). The runner copies icbfs and fsstress in itself.
 #
 #   multi.sh install     test/multi/cloud-init.yaml's packages
-#   multi.sh clean       what no clone may share
+#   multi.sh clean       what no clone may share; then removes the folder it was sent in
 #   multi.sh all         the two, in that order
 #   multi.sh versions    what is in it, one line each
 #
@@ -27,8 +27,8 @@ do_versions() {
 
 case ${1:-} in
   install) do_install ;;
-  clean) clean_home ;;
-  all) do_install; clean_home ;;
+  clean) clean_home; remove_sent ;;
+  all) do_install; clean_home; sent_note ;;
   versions) do_versions ;;
   *) die "usage: multi.sh install | clean | all | versions" ;;
 esac

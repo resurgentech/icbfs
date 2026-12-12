@@ -5,7 +5,7 @@
 #
 #   ci.sh install              the packages and tools
 #   ci.sh warm TREE.tar        the Go module cache and the NuGet cache, from icbfs-pro's tree
-#   ci.sh clean [TREE.tar]     what no clone may share; also removes TREE.tar if given
+#   ci.sh clean [TREE.tar]     what no clone may share; also removes TREE.tar if given, then the folder it was sent in
 #   ci.sh all TREE.tar         the three, in that order
 #   ci.sh versions             what is installed, one line each
 #
@@ -153,6 +153,32 @@ do_clean() {
   sudo apt-get clean
 }
 
+# sent_dir, remove_sent, sent_note: as in lib.sh, which this script does not source.
+sent_dir() { (cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P); }
+
+# remove_sent: the last act of `clean`. Removes the folder the recipe was sent
+# in, the run logs beside it included, so no clone holds them. It refuses a
+# folder that is not below ~ and one inside a git checkout, so it cannot delete
+# a working tree.
+remove_sent() {
+  local dir up
+  dir=$(sent_dir)
+  [[ $dir == "$(cd "$HOME" && pwd -P)"/* ]] || die "the sent folder $dir is not below ~; remove it by hand"
+  up=$dir
+  while [[ -n $up ]]; do
+    [[ ! -e $up/.git ]] || die "the sent folder $dir is inside a git checkout ($up); not removed"
+    up=${up%/*}
+  done
+  cd "$HOME"
+  rm -rf -- "$dir"
+  echo "clean: removed $dir, the sent folder and its logs"
+}
+
+# sent_note: `all` ends with this; it leaves the folder so its own log can be read.
+sent_note() {
+  echo "all: done. $(sent_dir) and its logs are still here: run '${0##*/} clean' over ssh, not in tmux, to remove them."
+}
+
 do_versions() {
   export PATH="$PATH:/usr/local/go/bin"
   go version
@@ -173,8 +199,8 @@ do_versions() {
 case ${1:-} in
   install) do_install ;;
   warm) do_warm "${2:-}" ;;
-  clean) do_clean "${2:-}" ;;
-  all) do_install; do_warm "${2:-}"; do_clean "${2:-}" ;;
+  clean) do_clean "${2:-}"; remove_sent ;;
+  all) do_install; do_warm "${2:-}"; do_clean "${2:-}"; sent_note ;;
   versions) do_versions ;;
   *) die "usage: ci.sh install | warm TREE.tar | clean [TREE.tar] | all TREE.tar | versions" ;;
 esac

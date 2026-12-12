@@ -5,7 +5,7 @@
 # OOM-killed at 2.
 #
 #   minio.sh install     timesyncd, and MinIO built from its last release tag
-#   minio.sh clean       the Go toolchain and sources, and what no clone may share
+#   minio.sh clean       the Go toolchain and sources, and what no clone may share; then removes the folder it was sent in
 #   minio.sh all         the two, in that order
 #   minio.sh versions    what is in it, one line each
 #
@@ -76,8 +76,8 @@ do_versions() {
 
 case ${1:-} in
   install) do_install ;;
-  clean) do_clean ;;
-  all) do_install; do_clean ;;
+  clean) do_clean; remove_sent ;;
+  all) do_install; do_clean; sent_note ;;
   versions) do_versions ;;
   *) die "usage: minio.sh install | clean | all | versions" ;;
 esac
