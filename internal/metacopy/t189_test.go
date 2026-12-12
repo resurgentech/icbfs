@@ -250,11 +250,20 @@ func TestMC43_ConfirmedCheckMakesNoRequest(t *testing.T) {
 			}
 			wantReqs(t, m, 0, "a Confirmed folder's check after MC-41")
 
-			// After MC-42: a check answered "changed".
-			o2 := m.set(k, []byte("v2"))
-			ifChanged(t, s, confirmed, k, o.ETag)
+			// After MC-42: a check of a key with no row answered "changed".
+			// (Not k: its row is Confirmed at v1, so "if confirmed" at v1 is
+			// answered from the copy, which is MC-43 itself.)
+			k2 := "fs1-other"
+			if k == "fs1-dir.metadata" {
+				k2 = "fs1-other.metadata"
+			}
+			o1 := m.set(k2, []byte("v1"))
+			o2 := m.set(k2, []byte("v2"))
+			if _, changed := ifChanged(t, s, confirmed, k2, o1.ETag); !changed {
+				t.Fatal("answered not changed, want changed")
+			}
 			m.take()
-			if _, changed := ifChanged(t, s, confirmed, k, o2.ETag); changed {
+			if _, changed := ifChanged(t, s, confirmed, k2, o2.ETag); changed {
 				t.Fatal("answered changed")
 			}
 			wantReqs(t, m, 0, "a Confirmed folder's check after MC-42")
