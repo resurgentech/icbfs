@@ -54,7 +54,8 @@ type Store struct {
 
 // isMetadata says a read's body may be kept: a block (marked
 // CacheContent), a .metadata, a dates record, an origin record, a record
-// beside the tree. A file's content never.
+// beside the tree. A file's content never. (A folder's check, GetIfChanged,
+// is metadata whatever its key: see doGetIfChanged.)
 func isMetadata(ctx context.Context, key string) bool {
 	return objstore.CachingContent(ctx) ||
 		strings.HasSuffix(key, ".metadata") ||
@@ -277,7 +278,12 @@ func (s *Store) doHead(ctx context.Context, key string) (*objstore.Object, error
 
 // GetIfChanged is the filesystem's own check of a folder (Revalidate):
 // answered from the copy when the row is Confirmed at etag and the mode
-// allows; otherwise sent, and its answer kept.
+// allows; otherwise sent, and its answer kept (MC-41, MC-42).
+//
+// Every key it is asked of is metadata, marked or not: its one caller is
+// the folder's check, of the folder's block and its .metadata, never of
+// a file's content (TestGetIfChangedOnlyAFoldersCheck holds that). A new
+// caller that reads anything else must not come through here.
 func (s *Store) doGetIfChanged(ctx context.Context, key, etag string) (io.ReadCloser, *objstore.Object, bool, error) {
 	if s.Copy == nil {
 		return s.Store.GetIfChanged(ctx, key, etag)
@@ -294,11 +300,6 @@ func (s *Store) doGetIfChanged(ctx context.Context, key, etag string) (io.ReadCl
 			return nil, nil, false, nil
 		}
 		return r.reader(), r.object(), true, nil
-	}
-	if !isMetadata(ctx, key) && !(held && r.HasBody) {
-		// A folder's check (Revalidate) is not marked: a key whose body
-		// the copy holds is metadata, since only metadata is kept.
-		return s.Store.GetIfChanged(ctx, key, etag)
 	}
 	mode := ModeOf(ctx)
 	if on && held && !r.Gone && r.ETag == etag && (mode == WhatYouHold || mode == IfConfirmed && r.Confirmed) {
@@ -318,25 +319,48 @@ func (s *Store) doGetIfChanged(ctx context.Context, key, etag string) (io.ReadCl
 			s.notConfirmed(key)
 		}
 		return nil, nil, false, err
-	case !changed:
-		switch {
-		case held && r.ETag == etag:
-			s.keep(r, seq)
-		case held:
-			// The store is unchanged at the caller's tag, not the row's: the
-			// row is behind. A row held Confirmed was a wrong mark (MC-38).
-			if r.Confirmed {
-				s.Copy.wrongMark(key)
-			}
-			s.notConfirmed(key)
-		}
+	case !changed && held && !r.Gone && r.ETag == etag:
+		s.keep(r, seq)
 		return nil, nil, false, nil
+	case !changed:
+		// The copy holds no row at the caller's tag: none (a read overtaken,
+		// MC-32, MC-34), or one behind. A row held Confirmed was a wrong
+		// mark (MC-38). One plain read follows, kept as any read (MC-41).
+		if held && r.Confirmed {
+			s.Copy.wrongMark(key)
+		}
+		return s.readAfterNotChanged(ctx, key, etag, held, seq)
 	}
 	if held && r.Confirmed {
 		s.Copy.wrongMark(key) // MC-38 (T106-1d)
 	}
 	out, o, err := s.keepBody(key, body, o, seq)
 	return out, o, true, err
+}
+
+// readAfterNotChanged is MC-41's plain read, after the store answered a
+// folder's check "not changed" while the copy held no row at the caller's
+// tag. Kept as any read (not when overtaken, MC-32). At the caller's tag:
+// "not changed". At another (it changed between the two requests):
+// "changed", with that body. Failed: "not changed", as the store said, and
+// a row held is left as it was, Not confirmed.
+func (s *Store) readAfterNotChanged(ctx context.Context, key, etag string, held bool, seq uint64) (io.ReadCloser, *objstore.Object, bool, error) {
+	body, o, err := s.Store.Get(ctx, key)
+	if err != nil {
+		if held {
+			s.notConfirmed(key)
+		}
+		return nil, nil, false, nil
+	}
+	out, o, err := s.keepBody(key, body, o, seq)
+	if err != nil {
+		return nil, nil, false, nil // the body's read failed: as a failed read
+	}
+	if o.ETag == etag {
+		out.Close()
+		return nil, nil, false, nil
+	}
+	return out, o, true, nil
 }
 
 // startWrite notes key In flight (MC-21): its row Not confirmed and its
