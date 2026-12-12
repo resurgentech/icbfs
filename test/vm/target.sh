@@ -19,9 +19,14 @@
 # Nothing here claims a lab host or waits for one: the agent running the
 # test claims the veritech and waits until it is usable first. A host
 # vmtool cannot reach ends the script with a line that says so. SSH to a
-# remote guest is the key already in it (ICBFS_VM_SSH_KEY, default
-# ~/.ssh/id_ed25519), through `vmtool tunnel` as ProxyCommand; never
-# `vmtool ssh` or `vmtool exec`, which log in as the image's packer user.
+# remote Windows guest is the key already in it (ICBFS_VM_SSH_KEY, default
+# ~/.ssh/id_ed25519), through `vmtool tunnel` as ProxyCommand; so is a
+# local guest's, as ubuntu. A remote Linux guest is reached as bot at
+# <name>.<host>.vmtool through the block `vmtool ssh-config` prints,
+# written once a run to a file and used with ssh -F and scp -F; it has no
+# ICBFS_VM_SSH_KEY and no ubuntu. Never `vmtool ssh` or `vmtool exec`.
+# Where the guest keeps its files is vm_target_home: /home/bot for a
+# remote Linux guest, /home/ubuntu for a local one.
 #
 # vmtool reads config.yml from its working directory, so it is always run
 # in $VMTOOL_DIR (the vmtool checkout).
@@ -144,11 +149,66 @@ vm_target_ip() {
   fi
 }
 
+# vm_target_is_windows <target>: the guest is a Windows one, by its name.
+vm_target_is_windows() { case "$(vm_target_name "$1")" in icbfs-win*) return 0 ;; esac; return 1; }
+
+# vm_target_is_bot <target>: a remote Linux guest, which is reached as bot
+# at <name>.<host>.vmtool through the ssh config.
+vm_target_is_bot() { vm_target_is_remote "$1" && ! vm_target_is_windows "$1"; }
+
+# vm_target_home <target>: the guest's home, where its files are.
+vm_target_home() {
+  if vm_target_is_bot "$1"; then echo /home/bot; else echo /home/ubuntu; fi
+}
+
+# vm_target_dest <target> <ip>: the user@host the ssh and scp of a Linux
+# guest name: bot@<name>.<host>.vmtool for a remote one (the address is
+# not used), else ubuntu@<ip>. An empty target is a local guest.
+vm_target_dest() {
+  if [ -n "$1" ] && vm_target_is_bot "$1"; then
+    echo "bot@$(vm_target_name "$1").$(vm_target_host "$1").vmtool"
+  else
+    echo "ubuntu@$2"
+  fi
+}
+
+# vm_ssh_config: sets VM_SSH_CONFIG to the file holding the block `vmtool
+# ssh-config` prints, writing it once a run (the variable is exported, so
+# the scripts a run starts use the same file). It is under
+# $ICBFS_TEST_HOME/test/vm/work. The block has no login in it: its key is
+# the one in each VM's folder in the vmtool checkout.
+vm_ssh_config() {
+  if [ -n "${VM_SSH_CONFIG:-}" ] && [ -s "$VM_SSH_CONFIG" ]; then return 0; fi
+  local dir out tmp
+  # shellcheck disable=SC1091
+  source "$(dirname "${BASH_SOURCE[0]}")/../home.sh"
+  dir="$ICBFS_TEST_HOME/test/vm/work"
+  mkdir -p "$dir" || return 1
+  out="$(vmtool_json "" ssh-config)" || return 1
+  tmp="$dir/ssh-config.$$"
+  jq -r '.config // empty' <<<"$out" >"$tmp"
+  if [ ! -s "$tmp" ]; then
+    rm -f "$tmp"
+    echo "vmtool ssh-config printed no block" >&2
+    return 1
+  fi
+  mv -f "$tmp" "$dir/ssh-config"
+  VM_SSH_CONFIG="$dir/ssh-config"
+  export VM_SSH_CONFIG
+}
+
 # vm_target_ssh_opts <target>: sets VM_TARGET_SSH_OPTS to the ssh and scp
-# options a remote target needs (none for a local one).
+# options a remote target needs (none for a local one): -F the ssh config
+# for a remote Linux guest, the key and a tunnel for a remote Windows one.
 vm_target_ssh_opts() {
   VM_TARGET_SSH_OPTS=()
   vm_target_is_remote "$1" || return 0
+  if vm_target_is_bot "$1"; then
+    vm_ssh_config || return 1
+    # shellcheck disable=SC2034 # read by the lib that called this
+    VM_TARGET_SSH_OPTS=(-F "$VM_SSH_CONFIG")
+    return 0
+  fi
   local bin
   bin="$(vmtool_bin)" || return 1
   # shellcheck disable=SC2034 # read by the lib that called this
@@ -167,15 +227,15 @@ vm_target_ssh_opts() {
 
 # vm_image_for <name>: "<store image> <memory GiB> <vcpus> [firmware]" for
 # a guest a remote run may create, or failure for any other name. Windows
-# stays BIOS (those disks were installed that way); the Linux images take
-# what their base boots with, vmtool's default unless
-# ICBFS_VM_LINUX_FIRMWARE names another (recorded when the images are made).
+# stays BIOS (those disks were installed that way); the Linux images are
+# the -v2 templates of the store (test/images), which take what their base
+# boots with, vmtool's default unless ICBFS_VM_LINUX_FIRMWARE names another.
 vm_image_for() {
   local fw="${ICBFS_VM_LINUX_FIRMWARE:-}"
   case "$1" in
-  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-test.qcow2 4 2 $fw" ;;
-  icbfs-multi-*) echo "icbfs-multi.qcow2 1 1 $fw" ;;
-  icbfs-minio | icbfs-minio-*) echo "icbfs-minio.qcow2 2 1 $fw" ;;
+  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-v2 4 2 $fw" ;;
+  icbfs-multi-*) echo "icbfs-multi-v2 1 1 $fw" ;;
+  icbfs-minio | icbfs-minio-*) echo "icbfs-minio-v2 2 1 $fw" ;;
   icbfs-win11-test) echo "icbfs-win11-test.qcow2 8 4 bios" ;;
   icbfs-winfsp-test) echo "icbfs-winfsp-test.qcow2 8 4 bios" ;;
   *) return 1 ;;
@@ -253,8 +313,11 @@ vm_target_screenshot() {
 }
 
 # vm_ensure_target <target>: succeeds when the guest exists. A missing
-# remote guest is created from its store image (vm_image_for) with
-# --no-wait, which leaves it starting. A missing local one, and a missing
+# remote Linux guest is created from its store image (vm_image_for) with
+# --playbook rotate_bot.yml, which waits for it and gives it its own bot
+# key (vmtool refuses --no-wait with a playbook); a Windows one with
+# --no-wait, which leaves it starting. ICBFS_VM_COMMENT, when set, is the
+# new guest's --comment. A missing local one, and a missing
 # icbfs-win11-entra anywhere, is an error: the run path creates neither.
 vm_ensure_target() {
   local t="$1" name state spec image mem cpus fw
@@ -272,8 +335,10 @@ vm_ensure_target() {
   spec="$(vm_image_for "$name")" || { echo "$t does not exist, and no store image is known for $name" >&2; return 1; }
   read -r image mem cpus fw <<<"$spec"
   echo "creating $t from $image" >&2
-  vmtool_json "$(vm_target_host "$t")" create "$t" "$image" --no-wait --pool "${ICBFS_VM_POOL:-nvme-thin}" \
-    --memory "$mem" --vcpus "$cpus" ${fw:+--firmware "$fw"} >/dev/null
+  local pre=() post=(--playbook rotate_bot.yml)
+  if vm_target_is_windows "$t"; then pre=(--no-wait); post=(); fi
+  vmtool_json "$(vm_target_host "$t")" create "$t" "$image" "${pre[@]}" --pool "${ICBFS_VM_POOL:-nvme-thin}" \
+    --memory "$mem" --vcpus "$cpus" ${fw:+--firmware "$fw"} "${post[@]}" ${ICBFS_VM_COMMENT:+--comment "$ICBFS_VM_COMMENT"} >/dev/null
 }
 
 # vm_target_delete <target>: a remote guest is vmtool delete; a local one

@@ -20,12 +20,17 @@ source "$HERE/../vm/target.sh"
 # and scp_to_vm look the address up there.
 REMOTE_ADDRS="$WORK_DIR/remote-addresses"
 
-# vm_ssh_opts <ip>: sets VM_TARGET_SSH_OPTS for the machine at that address.
+# The machines are all local or all on ICBFS_VM_HOST, so one home serves.
+VM_HOME="$(vm_target_home "$(vm_target_resolve "${VM_PREFIX}1")")" || exit 1
+
+# vm_ssh_opts <ip>: sets VM_TARGET_SSH_OPTS and VM_DEST (the user@host) for
+# the machine at that address.
 vm_ssh_opts() {
   local t=""
   VM_TARGET_SSH_OPTS=()
   [ -f "$REMOTE_ADDRS" ] && t="$(awk -v ip="$1" -v h="${ICBFS_VM_HOST:-}/" \
     '$2 == ip && index($1, h) == 1 { t = $1 } END { print t }' "$REMOTE_ADDRS")"
+  VM_DEST="$(vm_target_dest "$t" "$1")"
   [ -z "$t" ] || vm_target_ssh_opts "$t"
 }
 
@@ -33,20 +38,20 @@ ssh_vm() {
   local ip="$1"; shift
   vm_ssh_opts "$ip" || return 1
   ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    "${VM_TARGET_SSH_OPTS[@]}" -o ConnectTimeout=15 "ubuntu@${ip}" "$@"
+    "${VM_TARGET_SSH_OPTS[@]}" -o ConnectTimeout=15 "$VM_DEST" "$@"
 }
 
 scp_to_vm() {
   vm_ssh_opts "$1" || return 1
   scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    "${VM_TARGET_SSH_OPTS[@]}" "$2" "ubuntu@$1:$3"
+    "${VM_TARGET_SSH_OPTS[@]}" "$2" "$VM_DEST:$3"
 }
 
 # scp_from_vm <ip> <remote path> <local path>: the copy back, the same way.
 scp_from_vm() {
   vm_ssh_opts "$1" || return 1
   scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    "${VM_TARGET_SSH_OPTS[@]}" "ubuntu@$1:$2" "$3"
+    "${VM_TARGET_SSH_OPTS[@]}" "$VM_DEST:$2" "$3"
 }
 
 # vm_ip <name> prints that machine's address (empty while it has none).

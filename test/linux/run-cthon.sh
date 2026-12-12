@@ -21,7 +21,7 @@ store_setup
 
 IP="${1:?usage: run-cthon.sh <vm-ip>}"
 CTHON_REV=86a4501
-CTHON_DIR=/home/ubuntu/cthon04
+CTHON_DIR="$VM_HOME/cthon04"
 TESTS="${CTHON_TESTS:--a}"
 PASSES="${CTHON_PASSES:-1}"
 FS_NAME="cthon-$(date +%Y%m%d%H%M%S)"

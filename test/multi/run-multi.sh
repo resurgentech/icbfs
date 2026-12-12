@@ -72,7 +72,7 @@ fi
 STAMP=$(date +%Y%m%d%H%M%S)
 FS="multi-$STAMP"
 MNT=/mnt/multi
-BIN=/home/ubuntu/icbfs-multi
+BIN="$VM_HOME/icbfs-multi"
 OUT="$WORK_DIR/run-$STAMP"
 mkdir -p "$OUT"
 echo "machines: ${IPS[*]}" >&2
@@ -89,15 +89,15 @@ cli fs create -fs "$FS" -root-uid 0 -root-gid 0 >/dev/null
 # whether or not that VM takes part (ICBFS_MULTI_ONLY).
 MAIN_IP=$(vm_ip "$MAIN_VM")
 FSSTRESS=""
-if [ -n "$MAIN_IP" ] && ssh_vm "$MAIN_IP" "test -x /home/ubuntu/xfstests-dev/ltp/fsstress"; then
-  scp_from_vm "$MAIN_IP" /home/ubuntu/xfstests-dev/ltp/fsstress "$WORK_DIR/fsstress"
+if [ -n "$MAIN_IP" ] && ssh_vm "$MAIN_IP" "test -x $VM_HOME/xfstests-dev/ltp/fsstress"; then
+  scp_from_vm "$MAIN_IP" "$VM_HOME/xfstests-dev/ltp/fsstress" "$WORK_DIR/fsstress"
   FSSTRESS="$WORK_DIR/fsstress"
 fi
 
 # Connectathon (cthon04), as test/linux/run-cthon.sh builds it on that VM.
 CTHON=""
-if [ -n "$MAIN_IP" ] && ssh_vm "$MAIN_IP" "test -x /home/ubuntu/cthon04/basic/test1"; then
-  ssh_vm "$MAIN_IP" "tar -C /home/ubuntu -cf - cthon04" > "$WORK_DIR/cthon04.tar"
+if [ -n "$MAIN_IP" ] && ssh_vm "$MAIN_IP" "test -x $VM_HOME/cthon04/basic/test1"; then
+  ssh_vm "$MAIN_IP" "tar -C $VM_HOME -cf - cthon04" > "$WORK_DIR/cthon04.tar"
   CTHON="$WORK_DIR/cthon04.tar"
 fi
 

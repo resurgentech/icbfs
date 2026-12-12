@@ -40,6 +40,11 @@ echo "cwd $PWD" >>"$FAKE_LOG.cwd"
 args=()
 for a in "$@"; do [ "$a" = --json ] || args+=("$a"); done
 set -- "${args[@]}"
+# ssh-config prints a fixed block and asks no host, so it answers even then.
+if [ "$1" = ssh-config ]; then
+  echo '{"config":"Host *.vmtool\n  User bot\n  BatchMode yes\n"}'
+  exit 0
+fi
 if [ -n "${FAKE_VMTOOL_ERROR:-}" ]; then
   echo "{\"error\":{\"code\":\"$FAKE_VMTOOL_ERROR\",\"message\":\"host veritech: no answer\"}}" >&2
   exit 1
@@ -52,7 +57,6 @@ state() {
 }
 case "$1" in
 inventory) cat "$FAKE_INVENTORY" ;;
-ssh-config) echo '{"config":"Host *.vmtool\n  User bot\n  BatchMode yes\n"}' ;;
 info)
   s="$(state)"
   if [ "$s" = missing ]; then
@@ -168,8 +172,8 @@ else fail "veritech02/icbfs-fuse-test: rc=$rc $(cat "$T/err")"; fi
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test)
 run test/linux/lib.sh 'ip=$(vm_ip) && ssh_vm "$ip" true && scp_to_vm "$ip" /etc/hostname /tmp/x && scp_from_vm "$ip" /tmp/y "$ICBFS_TEST_HOME/y"; echo "H=$VM_HOME $VM_SRC"'
 if [ $rc = 0 ] && [ "$(grep -c "^vmtool --json ssh-config" "$FAKE_LOG")" = 1 ] &&
-  grep "^scp " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .* /etc/hostname bot@icbfs-fuse-test.veritech02.vmtool:/tmp/x" &&
-  grep "^scp " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .* bot@icbfs-fuse-test.veritech02.vmtool:/tmp/y " &&
+  grep "^scp " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .*/etc/hostname bot@icbfs-fuse-test.veritech02.vmtool:/tmp/x" &&
+  grep "^scp " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .*bot@icbfs-fuse-test.veritech02.vmtool:/tmp/y " &&
   ! grep "^scp " "$FAKE_LOG" | grep -q "ubuntu@" && ! called "ProxyCommand" &&
   [ "$(cat "$T/out")" = "H=/home/bot /home/bot/icbfs-test" ]; then
   pass "a run writes the ssh config once; scp and scp_from_vm use it with bot@<name>.<host>.vmtool; the guest's home is /home/bot"

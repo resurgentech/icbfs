@@ -6,10 +6,11 @@
 #   test/multi/create-vms.sh [N]   (default 2)
 #
 # On a lab host (ICBFS_VM_HOST, test/vm/target.sh) a missing one is a
-# vmtool create from the store image icbfs-multi.qcow2, a thin clone. A
+# vmtool create from the store image icbfs-multi-v2 with --playbook rotate_bot.yml, a thin clone. A
 # shut-off one is started. A missing one in this machine's libvirt is an
-# error: the run path no longer makes local guests. SSH is the key already
-# in the image (ICBFS_VM_SSH_KEY), as ubuntu.
+# error: the run path no longer makes local guests. SSH to a lab guest is
+# as bot at <name>.<host>.vmtool (vmtool ssh-config); a local one is the key
+# already in the image (ICBFS_VM_SSH_KEY), as ubuntu.
 set -euo pipefail
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

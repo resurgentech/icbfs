@@ -8,9 +8,9 @@
 # output" cascade (the mount had already died from an earlier panic)
 # look like a wall of unrelated failures instead of one root cause.
 #
-# Mounted under /mnt (not /home/ubuntu/mnt) with -allow-other: a real
+# Mounted under /mnt (not under the VM user's home) with -allow-other: a real
 # finding from running this suite's own -u/-g simulated-user tests
-# (e.g. open/06.t) — /home/ubuntu is mode 0750 by default, which
+# (e.g. open/06.t) — that home is mode 0750 by default, which
 # blocks any non-ubuntu-group uid from even traversing into a mount
 # underneath it, and FUSE's own kernel-side allow_other restriction
 # separately blocks every uid but the mount's own regardless of file
@@ -42,10 +42,10 @@ MNT=/mnt/icbfs-test
 PJDFSTEST_REV=85a8aea
 echo "Building pjdfstest ($PJDFSTEST_REV) on the VM if needed..." >&2
 ssh_vm "$IP" "set -e
-  if [ ! -x /home/ubuntu/pjdfstest/pjdfstest ]; then
+  if [ ! -x $VM_HOME/pjdfstest/pjdfstest ]; then
     command -v autoreconf >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq autoconf automake build-essential >/dev/null
-    [ -d /home/ubuntu/pjdfstest/.git ] || git clone -q https://github.com/pjd/pjdfstest.git /home/ubuntu/pjdfstest
-    cd /home/ubuntu/pjdfstest && git checkout -q $PJDFSTEST_REV && autoreconf -ifs >/dev/null 2>&1 && ./configure >/dev/null && make -s pjdfstest >/dev/null
+    [ -d $VM_HOME/pjdfstest/.git ] || git clone -q https://github.com/pjd/pjdfstest.git $VM_HOME/pjdfstest
+    cd $VM_HOME/pjdfstest && git checkout -q $PJDFSTEST_REV && autoreconf -ifs >/dev/null 2>&1 && ./configure >/dev/null && make -s pjdfstest >/dev/null
   fi"
 
 deploy_icbfs "$IP"
@@ -60,9 +60,9 @@ echo "Running pjdfstest (needs root; this can take several minutes against real 
 set +e
 # $PJDFSTEST_TESTS narrows the run (e.g. "link/00.t chmod"), repeated
 # $PJDFSTEST_REPEAT times (default once), to chase a flaky test.
-tests=/home/ubuntu/pjdfstest/tests
+tests=$VM_HOME/pjdfstest/tests
 if [ -n "${PJDFSTEST_TESTS:-}" ]; then
-  tests=$(for t in $PJDFSTEST_TESTS; do printf '/home/ubuntu/pjdfstest/tests/%s ' "$t"; done)
+  tests=$(for t in $PJDFSTEST_TESTS; do printf '%s/pjdfstest/tests/%s ' "$VM_HOME" "$t"; done)
 fi
 for _ in $(seq "${PJDFSTEST_REPEAT:-1}"); do
   ssh_vm "$IP" "sudo bash -c 'cd $MNT && prove -r $tests'"

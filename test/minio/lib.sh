@@ -4,15 +4,15 @@
 #
 # MinIO runs on a VM, ICBFS_MINIO_VM (default $ICBFS_VM_HOST/icbfs-minio,
 # a target as test/vm/target.sh reads it), cloned from the store image
-# icbfs-minio.qcow2 when it is missing and started when it is shut off.
+# icbfs-minio-v2 when it is missing and started when it is shut off.
 # The guest outlives the run; each run gets its own bucket on it, and
 # minio_down deletes that bucket, never the guest. Nothing here claims
 # the lab host: the agent claims it and waits until it is usable first.
 # The Go unit tests don't use this: they start their own MinIO through
 # testcontainers.
 #
-# This machine reaches MinIO through an ssh -N -L forward (through the
-# vmtool tunnel) to the guest's 127.0.0.1:9000: ICBFS_MINIO_ENDPOINT.
+# This machine reaches MinIO through an ssh -N -L forward (as bot at
+# <name>.<host>.vmtool, vmtool ssh-config) to the guest's 127.0.0.1:9000: ICBFS_MINIO_ENDPOINT.
 # The test guests, on the same host, reach it at the guest's own address:
 # ICBFS_MINIO_VM_ENDPOINT.
 
@@ -22,10 +22,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/../vm/target.sh"
 ICBFS_MINIO_ACCESS_KEY="${ICBFS_MINIO_ACCESS_KEY:-minioadmin}"
 ICBFS_MINIO_SECRET_KEY="${ICBFS_MINIO_SECRET_KEY:-minioadmin}"
 
+# minio_ssh <ip> <command...>: on the guest minio_up is readying (MINIO_TARGET).
 minio_ssh() {
   local ip="$1"; shift
   ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    "${VM_TARGET_SSH_OPTS[@]}" -o ConnectTimeout=15 "ubuntu@${ip}" "$@"
+    "${VM_TARGET_SSH_OPTS[@]}" -o ConnectTimeout=15 "$(vm_target_dest "$MINIO_TARGET" "$ip")" "$@"
 }
 
 # minio_sync_clock sets the MinIO guest's clock to this machine's. The
@@ -75,6 +76,7 @@ minio_up() {
   local t ip port i
   t="$(vm_target_resolve "${ICBFS_MINIO_VM:-${ICBFS_VM_HOST:+$ICBFS_VM_HOST/}icbfs-minio}")" || return 1
   vm_target_ssh_opts "$t" || return 1
+  MINIO_TARGET="$t"
   ip="$(minio_guest_up "$t")" || return 1
   minio_sync_clock "$ip" || { echo "minio: could not set $t's clock" >&2; return 1; }
 
@@ -82,7 +84,7 @@ minio_up() {
   # Its output goes nowhere, so eval "$(up.sh)" does not wait on it.
   ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
     "${VM_TARGET_SSH_OPTS[@]}" -o ConnectTimeout=15 -o ExitOnForwardFailure=yes \
-    -N -L "127.0.0.1:$port:127.0.0.1:9000" "ubuntu@${ip}" </dev/null >/dev/null 2>&1 &
+    -N -L "127.0.0.1:$port:127.0.0.1:9000" "$(vm_target_dest "$t" "$ip")" </dev/null >/dev/null 2>&1 &
   export ICBFS_MINIO_FORWARD_PID=$!
   export ICBFS_MINIO_VM="$t"
   export ICBFS_MINIO_ENDPOINT="http://127.0.0.1:${port}"

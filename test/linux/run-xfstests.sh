@@ -28,7 +28,7 @@ CHECK_ARGS=("$@")
 [ ${#CHECK_ARGS[@]} -gt 0 ] || CHECK_ARGS=(-g quick)
 
 XFSTESTS_REV=22348afe338c0f6d540c0d7ef0db749eaa51b218 # master, 2026-09-20
-XFSTESTS=/home/ubuntu/xfstests-dev
+XFSTESTS="$VM_HOME/xfstests-dev"
 STAMP=$(date +%Y%m%d%H%M%S)
 TEST_FS="xfs-test-$STAMP"
 SCRATCH_FS="xfs-scratch-$STAMP"

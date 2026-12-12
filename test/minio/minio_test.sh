@@ -110,7 +110,7 @@ else fail "endpoints: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
 if grep "^ssh " "$FAKE_LOG" | grep -- "-N" | grep -- "-L 127.0.0.1:$port:127.0.0.1:9000" |
   grep -- "-F $T/home/test/vm/work/ssh-config " | grep -q "bot@icbfs-minio.veritech02.vmtool" &&
   ! grep "^ssh " "$FAKE_LOG" | grep -q -e "ubuntu@" -e ProxyCommand -e " -i " &&
-  [ "$(grep -c "^vmtool --json ssh-config" "$FAKE_LOG")" = 2 ]; then
+  [ "$(grep -c "^vmtool --json ssh-config" "$FAKE_LOG")" = 1 ]; then
   pass "the forward is ssh -N -L to the MinIO guest's 127.0.0.1:9000 as bot at icbfs-minio.<host>.vmtool, with the vmtool ssh-config file"
 else fail "forward"; fi
 

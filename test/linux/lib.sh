@@ -13,6 +13,10 @@ source "$HERE/../vm/target.sh"
 VM_TARGET="$(vm_target_resolve "${ICBFS_TEST_VM:-icbfs-fuse-test}")" || exit 1
 VM_NAME="$(vm_target_name "$VM_TARGET")"
 vm_target_ssh_opts "$VM_TARGET" || exit 1
+# Where the guest keeps its files (test/vm/target.sh); every path on it comes from this.
+VM_HOME="$(vm_target_home "$VM_TARGET")"
+# vm_dest <ip>: the user@host of ssh and scp: bot at the guest's .vmtool name, or ubuntu@<ip>.
+vm_dest() { vm_target_dest "$VM_TARGET" "$1"; }
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "${VM_TARGET_SSH_OPTS[@]}")
 # shellcheck disable=SC1091
 source "$HERE/../home.sh"
@@ -22,17 +26,17 @@ source "$HERE/../store.sh"
 
 ssh_vm() {
   local ip="$1"; shift
-  ssh "${SSH_OPTS[@]}" -o ConnectTimeout=15 "ubuntu@${ip}" "$@"
+  ssh "${SSH_OPTS[@]}" -o ConnectTimeout=15 "$(vm_dest "$ip")" "$@"
 }
 
 scp_to_vm() {
   local ip="$1"; local src="$2"; local dst="$3"
-  scp "${SSH_OPTS[@]}" "$src" "ubuntu@${ip}:${dst}"
+  scp "${SSH_OPTS[@]}" "$src" "$(vm_dest "$ip"):${dst}"
 }
 
 scp_from_vm() {
   local ip="$1"; local src="$2"; local dst="$3"
-  scp "${SSH_OPTS[@]}" "ubuntu@${ip}:${src}" "$dst"
+  scp "${SSH_OPTS[@]}" "$(vm_dest "$ip"):${src}" "$dst"
 }
 
 # vm_ip prints the VM's address, empty while it has none; a lab host
@@ -67,7 +71,7 @@ vm_address() {
 
 # VM_SRC is where deploy_icbfs puts the working tree on the VM; the
 # mount command built from it is $VM_SRC/icbfs, the CLI $VM_SRC/icbfs-cli.
-VM_SRC=/home/ubuntu/icbfs-test
+VM_SRC="$VM_HOME/icbfs-test"
 
 # create_fs <fs name> [icbfs-cli fs create flags...] creates a filesystem
 # on the test store (test/store.sh) from this host (mounts never create one), its
