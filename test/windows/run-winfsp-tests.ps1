@@ -19,7 +19,7 @@ param(
 #
 # Runs every winfsp-tests test against $Target, one fresh mount per test
 # (a fresh icbfs filesystem name each time, so no test sees another's
-# leftovers), cwd on the mount, --external --resilient --no-abort, 180s
+# leftovers), cwd on the mount, --external --resilient --no-abort, 300s
 # timeout per test.
 #
 #   icbfs-ci   icbfs, case-insensitive (the primary-Windows default)
@@ -77,7 +77,8 @@ foreach ($t in $names) {
     $targs += $t
     $tp = Start-Process $tests -ArgumentList $targs -PassThru -NoNewWindow `
         -RedirectStandardOutput C:\Windows\Temp\t-out.txt -RedirectStandardError C:\Windows\Temp\t-err.txt
-    if (-not $tp.WaitForExit(180000)) {
+    # querydir_test measured 61-97 s on a quiet store; timed out at 180 s under load from a concurrent multi-machine run (2026-12-12).
+    if (-not $tp.WaitForExit(300000)) {
         Set-Location C:\
         Stop-Fs
         $tp | Stop-Process -Force -ErrorAction SilentlyContinue

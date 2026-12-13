@@ -212,7 +212,7 @@ file times with the store's would fail.
 
 - Each test gets a fresh filesystem and mount, runs with its working
   directory on the mount, uses `--external --resilient --no-abort`, and
-  has a 180-second timeout.
+  has a 300-second timeout.
 - The run prints the passing count, and any test that failed, timed out or
   couldn't mount. It exits non-zero if there were any.
 - The result is saved in `work/`.
