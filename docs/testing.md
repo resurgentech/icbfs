@@ -261,7 +261,11 @@ among the workloads (N machines; 120 for three), 24 otherwise. Before
 mounting anything it reads the free space of the MinIO guest's
 `/var/lib/minio` (`df -BG`) and exits with one line if it is under the
 need; this also holds for a MinIO you name. At the end it logs the
-guest's used and free space ("minio space:").
+guest's used and free space ("minio space:"). Measured on veritech04
+(2026-12-13), three machines, every workload: the guest's data folder
+peaked at 107 GiB used (44 free) of its 160 GiB disk, against the
+computed need of 120; it started at 11 GiB used, so cthon's special
+group took about 31 GiB a machine, as estimated.
 A run killed with SIGKILL leaves its guest. Its comment says it is a run's
 and may be deleted; find one with `vmtool list <host>` (names
 `icbfs-minio-multi-*`, `vmtool info` shows the comment, the run's start
