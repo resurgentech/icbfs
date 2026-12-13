@@ -13,9 +13,11 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is very slow with it on
 $tmp = 'C:\Windows\Temp'
 
-function Install-Msi($url, $file) {
+# $props: extra msiexec properties, e.g. 'ADDLOCAL=...'. The verbose log
+# ($tmp\<file>.log) is kept for a look at what the MSI did.
+function Install-Msi($url, $file, $props = '') {
   Invoke-WebRequest $url -OutFile "$tmp\$file"
-  $p = Start-Process msiexec -ArgumentList "/i `"$tmp\$file`" /qn /norestart" -Wait -PassThru
+  $p = Start-Process msiexec -ArgumentList "/i `"$tmp\$file`" /qn /norestart /l*v `"$tmp\$file.log`" $props" -Wait -PassThru
   if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "${file}: msiexec exit $($p.ExitCode)" }
 }
 
@@ -34,7 +36,16 @@ Add-MpPreference -ThreatIDDefaultAction_Ids 2147750906 -ThreatIDDefaultAction_Ac
 Install-Msi "https://go.dev/dl/go$GoVersion.windows-amd64.msi" 'go.msi'
 
 $release = "https://github.com/winfsp/winfsp/releases/download/v$WinFspVersion"
-Install-Msi "$release/winfsp-$WinFspBuild.msi" 'winfsp.msi'
+# The 2.1.25156 MSI's features (its Feature table): F.Main and F.User (the
+# core, level 1, installed by default), F.Developer (level 1000, so not
+# installed by default: it carries memfs-x64.exe and the launcher entry
+# HKLM\Software\WinFsp\Services\memfs64, both in one component), and
+# F.KernelDeveloper and F.Cygfuse (not wanted). ADDLOCAL names the three
+# wanted. On a guest with WinFsp but without F.Developer this runs the MSI
+# in maintenance mode and adds the feature (ADDLOCAL on an installed
+# product needs no REINSTALL, which only repairs files of features already
+# there); with all three present it changes nothing and exits 0.
+Install-Msi "$release/winfsp-$WinFspBuild.msi" 'winfsp.msi' 'ADDLOCAL=F.Main,F.User,F.Developer'
 Invoke-WebRequest "$release/winfsp-tests-$WinFspBuild.zip" -OutFile "$tmp\winfsp-tests.zip"
 Expand-Archive "$tmp\winfsp-tests.zip" -DestinationPath "$tmp\winfsp-tests" -Force
 
@@ -55,4 +66,17 @@ foreach ($bin in 'C:\Program Files (x86)\WinFsp\bin', 'C:\Program Files\dotnet',
   if ($path -notlike "*$bin*") { $path = "$path;$bin" }
 }
 [Environment]::SetEnvironmentVariable('Path', $path, 'Machine')
+
+# The runs of run-winfsp-tests.ps1 start WinFsp's own memfs: memfs-x64.exe
+# from the newest SxS\*\bin, and the launcher's memfs64 service. Say so
+# here, naming what is missing, rather than in the middle of a test run.
+# The MSI is 32-bit, so its registry entry is in the 32-bit view.
+$sxs = Get-ChildItem 'C:\Program Files (x86)\WinFsp\SxS' -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+$memfs = if ($sxs) { "$($sxs.FullName)\bin\memfs-x64.exe" } else { 'C:\Program Files (x86)\WinFsp\SxS\*\bin\memfs-x64.exe' }
+$missing = @()
+if (-not (Test-Path $memfs)) { $missing += $memfs }
+$hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32')
+$svc = $hklm.OpenSubKey('SOFTWARE\WinFsp\Services\memfs64')
+if ($null -eq $svc) { $missing += 'the launcher service HKLM\Software\WinFsp\Services\memfs64' } else { $svc.Close() }
+if ($missing.Count -gt 0) { throw "WinFsp's memfs is missing (the Developer feature, F.Developer): $($missing -join '; ')" }
 'installed'

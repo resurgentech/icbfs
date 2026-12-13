@@ -125,7 +125,14 @@ scripts do that when ACPI does not work (`vm_stop` in `lib.sh`).
 - **WinFsp**, from [WinFsp's
   releases](https://github.com/winfsp/winfsp/releases/latest), with
   `C:\Program Files (x86)\WinFsp\bin` added to the machine `Path`, which
-  its installer doesn't do.
+  its installer doesn't do. Installed with the MSI's **Developer**
+  feature (`ADDLOCAL=F.Main,F.User,F.Developer`), which the default
+  install leaves out: it carries `memfs-x64.exe` and the launcher entry
+  `memfs64`, which the `cmemfs-ci` and `cmemfs-cs` baselines of
+  `run-winfsp-tests.sh` run. `setup-vm.ps1` run again adds the feature
+  to a guest that has WinFsp without it, and fails at its end if
+  `memfs-x64.exe` or the `memfs64` entry is missing.
+  `setup_vm_test.sh` (in `just ci`) checks the script's text.
 - **winfsp-tests**, from the same release, unzipped to
   `C:\Windows\Temp\winfsp-tests\`.
 - **The .NET SDK** and **llvm-mingw** (a C compiler, for cgo), on the

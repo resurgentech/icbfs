@@ -85,12 +85,16 @@ test-erase-full:
 only-helper:
     test/minio/only-helper.sh .
 
+# T199: test/windows/setup-vm.ps1 installs WinFsp with its memfs and checks it (a text test: no guest, no Docker)
+setup-vm-test:
+    test/windows/setup_vm_test.sh
+
 # test/minio/gotest.sh against the real Docker (TM-1 to TM-8, TM-15)
 gotest-script:
     test/minio/gotest_test.sh
 
 # What CI checks: while working and before a commit; under ten minutes on a lab runner (docs/testing.md, "Which gate when"). The long tests are in pre-merge.
-ci: fmt-check tidy-check vet build only-helper gotest-script test-ci
+ci: fmt-check tidy-check vet build only-helper gotest-script setup-vm-test test-ci
 
 # ci, then every long test ci leaves out (ICBFS_PRE_MERGE=1, the 100,000-entry erase, the timing test alone, a dated write killed at every request and dated at the next start: about two minutes; T83-8's views compared with the base's recorded views: about a minute), then the docs/STATES.md rows the tests prove: once, before a merge that touches icbfs
 pre-merge: ci test-erase-full test-settle test-settle-review
