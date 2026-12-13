@@ -446,5 +446,30 @@ if [ $rc = 0 ] && called "^vmtool --json delete veritech02/icbfs-multi-1$" && ca
   pass "destroy-vms.sh on a remote host is vmtool delete of each icbfs-multi-*"
 else fail "multi destroy: rc=$rc $(cat "$T/err")"; fi
 
+# --- T197: xfstests' guest setup lets fusermount3 mount under /mnt with dev,suid ---
+
+# A fake go writes the binary (a fake icbfs-cli that accepts fs create); the
+# fake ssh logs the setup script it is sent, so the case reads that setup.
+cat >"$FAKE/go" <<'EOF'
+#!/bin/bash
+while [ $# -gt 0 ]; do
+  if [ "$1" = -o ]; then printf '#!/bin/bash\nexit 0\n' >"$2"; chmod +x "$2"; fi
+  shift
+done
+exit 0
+EOF
+chmod +x "$FAKE/go"
+reset; ENVS=(ICBFS_VM_HOST=veritech02 ICBFS_MINIO_VM_ENDPOINT=http://127.0.0.1:1 ICBFS_MINIO_ENDPOINT=http://127.0.0.1:1
+  ICBFS_MINIO_BUCKET=b ICBFS_MINIO_ACCESS_KEY=k ICBFS_MINIO_SECRET_KEY=k)
+script test/linux/run-xfstests.sh 192.168.122.10 generic/001
+RULE='mount fstype=@{fuse_types} -> /mnt/{,**/},'
+PROFILE=/etc/apparmor.d/fusermount3
+LOCAL=/etc/apparmor.d/local/fusermount3
+if called "^if \[ -f $PROFILE \]" && grep -qxF -- "  rule='$RULE'" "$FAKE_LOG" &&
+  called "grep -qxF -- \"\$rule\" $LOCAL" && called "tee -a $LOCAL" &&
+  called "apparmor_parser -r $PROFILE" && called -- "-o allow_other,dev,suid"; then
+  pass "run-xfstests.sh's guest setup writes the fusermount3 rule once and reloads the profile, only if the profile exists; the mounts keep dev,suid"
+else fail "xfstests apparmor setup: rc=$rc $(cat "$T/err")"; fi
+
 echo
 if [ "$fails" = 0 ]; then echo "target_test: all passed"; else echo "target_test: $fails failed"; exit 1; fi

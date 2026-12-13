@@ -109,6 +109,12 @@ Requirements: libvirt and `virt-install`, and an SSH key at
 
 ## Runs
 
+`run-xfstests.sh` mounts as root with `dev,suid`, which Ubuntu 26.04's
+`fusermount3` AppArmor profile refuses under `/mnt`. Its guest setup adds
+`mount fstype=@{fuse_types} -> /mnt/{,**/},` to
+`/etc/apparmor.d/local/fusermount3` once and reloads the profile, only
+where the profile exists.
+
 ```
 ./run-pjdfstest.sh <ip>          # pjdfstest against a fresh mount, as root (~7 min)
 ./run-xfstests.sh <ip> [args]    # xfstests, -g quick by default (most of a day)

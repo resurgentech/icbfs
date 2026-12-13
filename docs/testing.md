@@ -184,6 +184,12 @@ not listed, with a reason, in `test/linux/xfstests-known.txt` fail the
 run. It is slow against an object store: the quick group takes most of a
 day, as every directory operation is a few store round trips.
 
+On Ubuntu 26.04 the guest's `fusermount3` AppArmor profile lets a mount
+under `/mnt` through only with `nosuid,nodev`, and xfstests mounts as root
+with `dev,suid`. The script's guest setup therefore adds one rule to
+`/etc/apparmor.d/local/fusermount3` (once) and reloads the profile; a guest
+without the profile (24.04) is left alone.
+
 Of the quick group's 647 tests, 169 pass and 467 don't run: reflink and
 dedupe, block-device and shutdown tests, quotas, encryption, fs-verity,
 swap files and the like. 11 fail, each listed with its reason, all

@@ -72,6 +72,20 @@ printf 'ICBFS_ENDPOINT=%s\nICBFS_BUCKET=%s\nICBFS_ACCESS_KEY=%s\nICBFS_SECRET_KE
   $ICBFS_MINIO_VM_ENDPOINT $ICBFS_MINIO_BUCKET $ICBFS_MINIO_ACCESS_KEY $ICBFS_MINIO_SECRET_KEY | sudo tee /etc/icbfs.env >/dev/null
 sudo chmod 600 /etc/icbfs.env
 sudo mkdir -p $TEST_DIR $SCRATCH_MNT
+# Ubuntu 26.04's fusermount3 AppArmor profile lets an unprivileged mount
+# under /mnt only with nosuid,nodev. The mounts below run as root with
+# dev,suid (generic/184, 434 and 633 pass only with them), so fusermount3
+# is denied. This local rule allows a FUSE mount of any type anywhere
+# under /mnt, whatever its options. It goes in the profile's local file,
+# once, and the profile is reloaded; 24.04 has no such profile and is
+# left alone.
+if [ -f /etc/apparmor.d/fusermount3 ]; then
+  rule='mount fstype=@{fuse_types} -> /mnt/{,**/},'
+  sudo mkdir -p /etc/apparmor.d/local
+  sudo grep -qxF -- \"\$rule\" /etc/apparmor.d/local/fusermount3 2>/dev/null ||
+    printf '%s\n' \"\$rule\" | sudo tee -a /etc/apparmor.d/local/fusermount3 >/dev/null
+  sudo apparmor_parser -r /etc/apparmor.d/fusermount3
+fi
 # dev,suid: the tests use device nodes and setuid binaries, and the VM
 # and its MinIO are throwaway, so icbfs's safe defaults needn't apply.
 cat > $XFSTESTS/local.config <<EOF
