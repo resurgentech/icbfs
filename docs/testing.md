@@ -248,6 +248,26 @@ just multi-test [workload]  # test/multi/run-multi.sh
 | fsstress | 2,000 random operations in a directory of its own | `fs check` |
 | cthon | Connectathon's basic, general, special and lock tests, in a directory of its own (built by `test/linux/run-cthon.sh`) | every group passes everywhere |
 
+**The MinIO guest of a multi-test run, and its space.** On a remote run
+(`ICBFS_VM_HOST` set) that names no MinIO (`ICBFS_MINIO_VM`,
+`ICBFS_MINIO_VM_ENDPOINT`), `run-multi.sh` runs on a guest of its own,
+`<host>/icbfs-minio-multi-<8 hex>`, made at the `icbfs-minio-*` size
+(160 GiB) and deleted when the run ends, on pass, fail, Ctrl-C and TERM;
+it never deletes a guest that existed when it started, nor `icbfs-minio`.
+Why: cthon's `bigfile2` writes ten `O_SYNC` writes at the 2 and 4 GiB
+edges, each a whole-file version, about 31 GiB a machine, and a store
+shared with other runs fills. The run needs `24 + 32 x N` GiB with cthon
+among the workloads (N machines; 120 for three), 24 otherwise. Before
+mounting anything it reads the free space of the MinIO guest's
+`/var/lib/minio` (`df -BG`) and exits with one line if it is under the
+need; this also holds for a MinIO you name. At the end it logs the
+guest's used and free space ("minio space:").
+A run killed with SIGKILL leaves its guest. Its comment says it is a run's
+and may be deleted; find one with `vmtool list <host>` (names
+`icbfs-minio-multi-*`, `vmtool info` shows the comment, the run's start
+time) and remove it with `vmtool delete <host>/<name>` once its run is
+gone. No run deletes another run's leftover.
+
 ### Real stores: AWS S3 and Azure Blob Storage
 
 The object store's conformance tests (`internal/objstore`: conditional

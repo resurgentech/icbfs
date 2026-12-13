@@ -44,6 +44,7 @@ info)
   echo "{\"name\":\"$name\",\"state\":\"$s\",\"ip\":\"$ip\"}" ;;
 ssh-config) echo '{"config":"Host *.vmtool\n  User bot\n  BatchMode yes\n"}' ;;
 start | create) echo running >"$FAKE_STATE/$name" ;;
+delete) echo missing >"$FAKE_STATE/$name" ;;
 esac
 exit 0
 EOF
@@ -78,6 +79,7 @@ if [ -n "\$fwd" ]; then
   echo \$\$ >"$T/listener.\$\$.pid"
   exec python3 "$T/listener.py" "\$port"
 fi
+case "\$*" in *"df -BG"*) printf ' Avail Used\n %s %s\n' "\${FAKE_DF_AVAIL:-150G}" "\${FAKE_DF_USED:-10G}" ;; esac
 exit 0
 EOF
 for t in scp docker virsh; do
@@ -93,7 +95,7 @@ reset() { rm -f "$FAKE_LOG" "$FAKE_MINIO_LOG" "$T/out" "$T/err" "$FAKE_STATE"/*;
 called() { grep -q -- "$1" "$FAKE_LOG"; }
 listeners_gone() { local p; for p in "$T"/listener.*.pid; do [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null && return 1; done; return 0; }
 run() {
-  env -u ICBFS_VM_HOST -u ICBFS_MINIO_VM -u ICBFS_MINIO_ENDPOINT -u ICBFS_MINIO_VM_ENDPOINT -u ICBFS_MINIO_BUCKET \
+  env -u ICBFS_VM_HOST -u ICBFS_MINIO_VM -u ICBFS_MINIO_ENDPOINT -u ICBFS_MINIO_VM_ENDPOINT -u ICBFS_MINIO_BUCKET -u ICBFS_MINIO_DELETE_GUEST -u ICBFS_MINIO_CREATED -u ICBFS_VM_COMMENT \
     "${ENVS[@]}" timeout -k 5 60 bash -c "source '$HERE/lib.sh' && $*" >"$T/out" 2>"$T/err"
   rc=$?
 }
@@ -146,6 +148,59 @@ run 'minio_down'
 if [ $rc = 0 ] && ! called "^vmtool" && ! called "^ssh"; then
   pass "minio_down with nothing up does nothing"
 else fail "down alone: rc=$rc $(cat "$T/err")"; fi
+
+# --- T198: multi-test's guest of its own ---
+reset; ENVS=(ICBFS_VM_HOST=veritech02 FAKE_VMTOOL_STATE=missing)
+run 'minio_multi_guest; echo "G=$ICBFS_MINIO_VM"; minio_up && minio_down'
+G="$(sed -n 's/^G=//p' "$T/out")"
+if [ $rc = 0 ] && [[ "$G" =~ ^veritech02/icbfs-minio-multi-[0-9a-f]{8}$ ]] &&
+  called "^vmtool --json create $G icbfs-minio-v2 --pool nvme-thin --memory 2 --vcpus 1 --disk-size 160 --playbook rotate_bot.yml --comment .*multi-test.*may be deleted" &&
+  [ "$(grep -c "^vmtool --json delete" "$FAKE_LOG")" = 1 ] && called "^vmtool --json delete $G$"; then
+  pass "the multi route creates $G (160 GiB, rotate_bot.yml, a comment) and minio_down deletes exactly that guest"
+else fail "multi guest: rc=$rc G=$G $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02 FAKE_VMTOOL_STATE=running ICBFS_MINIO_VM=veritech02/icbfs-minio-multi-aaaa1111 ICBFS_MINIO_DELETE_GUEST=1)
+run 'minio_up && minio_down'
+if [ $rc = 0 ] && ! called "vmtool .*create" && ! called "vmtool .*delete" && ! called "vmtool .*stop"; then
+  pass "a guest that already existed is not deleted, flag or not"
+else fail "existing guest: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02 FAKE_VMTOOL_STATE=missing)
+run 'minio_multi_guest; minio_up && minio_down; minio_down'
+if [ $rc = 0 ] && [ "$(grep -c "^vmtool --json delete" "$FAKE_LOG")" = 1 ]; then
+  pass "minio_down deletes the guest once (a second call does nothing)"
+else fail "delete once: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02 FAKE_VMTOOL_STATE=missing)
+run 'minio_up && minio_down'
+if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-minio icbfs-minio-v2 " && ! called "vmtool .*delete"; then
+  pass "the shared icbfs-minio is created if missing but never deleted (no flag)"
+else fail "shared: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02 ICBFS_MINIO_VM=veritech02/icbfs-minio FAKE_VMTOOL_STATE=missing)
+run 'minio_multi_guest; echo "G=$ICBFS_MINIO_VM"'
+if [ "$(sed -n 's/^G=//p' "$T/out")" = veritech02/icbfs-minio ]; then
+  pass "a caller-set ICBFS_MINIO_VM is left as it is by minio_multi_guest"
+else fail "caller vm"; fi
+
+reset; ENVS=(FAKE_VMTOOL_STATE=missing)
+run 'minio_multi_guest; echo "G=${ICBFS_MINIO_VM:-none}"'
+if [ "$(sed -n 's/^G=//p' "$T/out")" = none ]; then
+  pass "a local run (no ICBFS_VM_HOST) gets no guest of its own"
+else fail "local"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02 FAKE_DF_AVAIL=50G FAKE_DF_USED=70G)
+run 'minio_up && { minio_require_space 120; echo "rc=$?"; minio_require_space 50; echo "rc=$?"; minio_space; }; minio_down'
+if [ $rc = 0 ] && [ "$(sed -n 's/^rc=//p' "$T/out" | tr '\n' ' ')" = "1 0 " ] && grep -q "^50 70$" "$T/out" &&
+  grep -q "veritech02/icbfs-minio has 50 GiB free in /var/lib/minio, the run needs 120 GiB" "$T/err" &&
+  [ "$(grep "^ssh " "$FAKE_LOG" | grep -c "df -BG --output=avail,used /var/lib/minio")" = 3 ] &&
+  ! called "mount"; then
+  pass "free-space check: refuses with one line naming the guest, the free space and the need; mounts nothing"
+else fail "space: rc=$rc out=$(cat "$T/out") err=$(cat "$T/err")"; fi
+
+if awk '/minio_require_space/ && !a { a = NR } /icbfs mount/ && !m { m = NR } END { exit !(a && m && a < m) }' "$HERE/../multi/run-multi.sh"; then
+  pass "run-multi.sh checks the space before it mounts anything"
+else fail "run-multi order"; fi
 
 for s in "$@"; do
   if [ -f "$s" ] && ! grep -q -E '^[^#]*\bdocker\b' "$s"; then

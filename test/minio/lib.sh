@@ -6,7 +6,15 @@
 # a target as test/vm/target.sh reads it), cloned from the store image
 # icbfs-minio-v2 when it is missing and started when it is shut off.
 # The guest outlives the run; each run gets its own bucket on it, and
-# minio_down deletes that bucket, never the guest. Nothing here claims
+# minio_down deletes that bucket, never the guest, with one exception:
+# multi-test's own guest (minio_multi_guest: icbfs-minio-multi-<8 hex> on
+# a remote run), which minio_down deletes when ICBFS_MINIO_DELETE_GUEST=1
+# and this run's minio_up created it (ICBFS_MINIO_CREATED=1, set by
+# minio_up from whether the guest was missing before it ensured it, and
+# printed by up.sh for down.sh). A guest that existed is never deleted,
+# nor is icbfs-minio. A run killed with SIGKILL leaves its guest; its
+# --comment says so (docs/testing.md, "Several machines", says how to
+# find and remove one). Nothing here claims
 # the lab host: the agent claims it and waits until it is usable first.
 # The Go unit tests don't use this: they start their own MinIO through
 # testcontainers.
@@ -67,16 +75,68 @@ minio_guest_up() {
   return 1
 }
 
+# MinIO's data folder on the guest (test/images/minio.sh).
+ICBFS_MINIO_DATA="${ICBFS_MINIO_DATA:-/var/lib/minio}"
+
+# minio_multi_guest: for a remote multi-test run that names no MinIO
+# (no ICBFS_MINIO_VM, no ICBFS_MINIO_VM_ENDPOINT), points ICBFS_MINIO_VM at
+# a guest of its own, <host>/icbfs-minio-multi-<8 hex> (vm_image_for gives
+# it the icbfs-minio-* 160 GiB root), asks minio_down to delete it, and
+# sets the guest's --comment unless ICBFS_VM_COMMENT is set. Otherwise
+# changes nothing.
+minio_multi_guest() {
+  [ -n "${ICBFS_VM_HOST:-}" ] && [ -z "${ICBFS_MINIO_VM:-}" ] && [ -z "${ICBFS_MINIO_VM_ENDPOINT:-}" ] || return 0
+  export ICBFS_MINIO_VM="$ICBFS_VM_HOST/icbfs-minio-multi-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+  export ICBFS_MINIO_DELETE_GUEST=1
+  export ICBFS_VM_COMMENT="${ICBFS_VM_COMMENT:-icbfs multi-test run started $(date +%Y%m%d%H%M%S): its own MinIO guest, deleted when the run ends; if the run is gone (killed), this guest may be deleted}"
+}
+
+# minio_space: prints "<free GiB> <used GiB>" of the data folder on the
+# guest in ICBFS_MINIO_VM (df -BG, whole GiB), from the guest's address in
+# ICBFS_MINIO_VM_ENDPOINT. Fails, saying so, when it cannot read them.
+minio_space() {
+  local ip out avail used
+  ip="${ICBFS_MINIO_VM_ENDPOINT#http://}"; ip="${ip%%:*}"
+  MINIO_TARGET="$(vm_target_resolve "$ICBFS_MINIO_VM")" && vm_target_ssh_opts "$MINIO_TARGET" || return 1
+  out="$(minio_ssh "$ip" "df -BG --output=avail,used $ICBFS_MINIO_DATA | tail -n 1" 2>/dev/null | tail -n 1)" || out=""
+  read -r avail used <<<"$out"
+  avail="${avail%G}" used="${used%G}"
+  case "$avail$used" in '' | *[!0-9]*) echo "minio: could not read the free space of $ICBFS_MINIO_DATA on ${ICBFS_MINIO_VM}" >&2; return 1 ;; esac
+  echo "$avail $used"
+}
+
+# minio_require_space <need GiB>: fails with one line when the MinIO guest's
+# data folder has less free than that. With no guest named (only an
+# endpoint) there is nothing to read; it says so and succeeds.
+minio_require_space() {
+  local need="$1" sp free
+  if [ -z "${ICBFS_MINIO_VM:-}" ] || [ -z "${ICBFS_MINIO_VM_ENDPOINT:-}" ]; then
+    echo "minio: no MinIO guest named, free space not checked" >&2
+    return 0
+  fi
+  sp="$(minio_space)" || return 1
+  free="${sp% *}"
+  if [ "$free" -lt "$need" ]; then
+    echo "minio: $ICBFS_MINIO_VM has $free GiB free in $ICBFS_MINIO_DATA, the run needs $need GiB" >&2
+    return 1
+  fi
+}
+
 # minio_up readies the MinIO guest, sets its clock, forwards a local port
 # to it, and makes this run's empty, versioned bucket. It exports
 # ICBFS_MINIO_VM (the target), ICBFS_MINIO_FORWARD_PID, ICBFS_MINIO_ENDPOINT
 # (from this machine), ICBFS_MINIO_VM_ENDPOINT (from the test guests),
-# ICBFS_MINIO_BUCKET and the access/secret keys.
+# ICBFS_MINIO_BUCKET, ICBFS_MINIO_CREATED (1 when this run created the
+# guest) and the access/secret keys.
 minio_up() {
   local t ip port i
   t="$(vm_target_resolve "${ICBFS_MINIO_VM:-${ICBFS_VM_HOST:+$ICBFS_VM_HOST/}icbfs-minio}")" || return 1
   vm_target_ssh_opts "$t" || return 1
   MINIO_TARGET="$t"
+  # Whether this run creates the guest, for minio_down (exported, so
+  # down.sh's separate process sees it).
+  export ICBFS_MINIO_VM="$t"
+  if [ "$(vm_target_state "$t")" = missing ]; then export ICBFS_MINIO_CREATED=1; else export ICBFS_MINIO_CREATED=0; fi
   ip="$(minio_guest_up "$t")" || return 1
   minio_sync_clock "$ip" || { echo "minio: could not set $t's clock" >&2; return 1; }
 
@@ -115,15 +175,27 @@ minio_up() {
 
 # minio_down deletes this run's bucket, objects and versions with it
 # (MinIO's x-minio-force-delete), and stops the forward. The guest is
-# left as it is.
+# left as it is, unless ICBFS_MINIO_DELETE_GUEST=1 and this run's minio_up
+# created it (ICBFS_MINIO_CREATED=1): then it is deleted too
+# (vm_target_delete; vmtool delete takes a running guest). Safe to call
+# when minio_up failed part way.
 minio_down() {
-  [ -n "${ICBFS_MINIO_FORWARD_PID:-}" ] || return 0
-  if [ -n "${ICBFS_MINIO_BUCKET:-}" ] && [ -n "${ICBFS_MINIO_ENDPOINT:-}" ]; then
-    curl -fsS --aws-sigv4 "aws:amz:us-east-1:s3" -u "$ICBFS_MINIO_ACCESS_KEY:$ICBFS_MINIO_SECRET_KEY" \
-      -X DELETE -H 'x-minio-force-delete: true' "$ICBFS_MINIO_ENDPOINT/$ICBFS_MINIO_BUCKET" -o /dev/null 2>/dev/null ||
-      echo "minio: could not delete bucket $ICBFS_MINIO_BUCKET on ${ICBFS_MINIO_VM:-the MinIO guest}" >&2
+  local guest=""
+  [ "${ICBFS_MINIO_DELETE_GUEST:-}" = 1 ] && [ "${ICBFS_MINIO_CREATED:-}" = 1 ] && [ -n "${ICBFS_MINIO_VM:-}" ] && guest="$ICBFS_MINIO_VM"
+  [ -n "${ICBFS_MINIO_FORWARD_PID:-}" ] || [ -n "$guest" ] || return 0
+  if [ -n "${ICBFS_MINIO_FORWARD_PID:-}" ]; then
+    if [ -n "${ICBFS_MINIO_BUCKET:-}" ] && [ -n "${ICBFS_MINIO_ENDPOINT:-}" ]; then
+      curl -fsS --aws-sigv4 "aws:amz:us-east-1:s3" -u "$ICBFS_MINIO_ACCESS_KEY:$ICBFS_MINIO_SECRET_KEY" \
+        -X DELETE -H 'x-minio-force-delete: true' "$ICBFS_MINIO_ENDPOINT/$ICBFS_MINIO_BUCKET" -o /dev/null 2>/dev/null ||
+        echo "minio: could not delete bucket $ICBFS_MINIO_BUCKET on ${ICBFS_MINIO_VM:-the MinIO guest}" >&2
+    fi
+    kill "$ICBFS_MINIO_FORWARD_PID" 2>/dev/null || true
+    echo "minio: bucket ${ICBFS_MINIO_BUCKET:-} removed, forward stopped" >&2
+    unset ICBFS_MINIO_FORWARD_PID
   fi
-  kill "$ICBFS_MINIO_FORWARD_PID" 2>/dev/null || true
-  echo "minio: bucket ${ICBFS_MINIO_BUCKET:-} removed, forward stopped" >&2
-  unset ICBFS_MINIO_FORWARD_PID
+  if [ -n "$guest" ]; then
+    if vm_target_delete "$guest"; then echo "minio: guest $guest deleted" >&2
+    else echo "minio: could not delete guest $guest; delete it by hand (docs/testing.md)" >&2; fi
+    unset ICBFS_MINIO_CREATED ICBFS_MINIO_DELETE_GUEST
+  fi
 }

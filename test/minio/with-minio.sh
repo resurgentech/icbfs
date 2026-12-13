@@ -8,7 +8,9 @@
 # The command sees ICBFS_MINIO_ENDPOINT (from this host),
 # ICBFS_MINIO_VM_ENDPOINT (from the test VMs), ICBFS_MINIO_BUCKET (empty,
 # versioned), ICBFS_MINIO_ACCESS_KEY and ICBFS_MINIO_SECRET_KEY. Exits
-# with the command's own status.
+# with the command's own status. With ICBFS_MINIO_DELETE_GUEST=1 (set by
+# test/multi/run-multi.sh through minio_multi_guest) the guest is deleted
+# too when this run created it.
 set -u
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

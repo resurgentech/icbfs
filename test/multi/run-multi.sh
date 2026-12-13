@@ -18,9 +18,19 @@
 # MULTI_MACHINES limits how many machines take part, and ICBFS_MULTI_ONLY
 # leaves test/linux's VM out (test/multi/lib.sh); STORM, EXCL, COUNT,
 # APPEND, RENAMES and FSSTRESS_OPS set the workloads' sizes (per machine).
+#
+# On a remote run (ICBFS_VM_HOST) with no MinIO named (ICBFS_MINIO_VM,
+# ICBFS_MINIO_VM_ENDPOINT), the MinIO is a guest of the run's own,
+# icbfs-minio-multi-<8 hex> (160 GiB), which the run deletes when it ends
+# (test/minio/lib.sh); the run first checks the guest's free space against
+# the need below, on any MinIO guest, and logs the margin at the end.
+# docs/testing.md ("Several machines") says why and how to remove one a
+# killed run left.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/lib.sh"
+# shellcheck disable=SC1091
+source "$HERE/../minio/lib.sh"
 # STORE_ARGS are the store's flags as this host reaches it, STORE_VM_ARGS
 # as the VMs do. Its secrets are exported here as the ICBFS_* variables
 # icbfs-cli reads, and STORE_ENV is the same lines for the VMs: never on a
@@ -49,6 +59,7 @@ else
     ICBFS_ACCESS_KEY="$AWS_ACCESS_KEY_ID" ICBFS_SECRET_KEY="$AWS_SECRET_ACCESS_KEY"
   else
     if [ -z "${ICBFS_MINIO_VM_ENDPOINT:-}" ]; then
+      minio_multi_guest
       exec "$HERE/../minio/with-minio.sh" "$HERE/run-multi.sh" "$@"
     fi
     STORE_ARGS="-store s3 -endpoint $ICBFS_MINIO_ENDPOINT -bucket $ICBFS_MINIO_BUCKET"
@@ -68,6 +79,18 @@ N=${#IPS[@]}
 if [ "$N" -lt 2 ]; then
   echo "need at least two machines: test/linux's VM and test/multi/create-vms.sh's" >&2
   exit 1
+fi
+# The space the run needs on the MinIO guest, in GiB: 24 for the guest's own
+# use and every workload but cthon, plus 32 per machine for cthon's bigfile2
+# (ten O_SYNC writes at the 2 and 4 GiB edges, each a whole-file version,
+# about 31 GiB a machine): 24 + 32 x N with cthon, else 24 (120 for three
+# machines). docs/testing.md, "Several machines", has the reasoning.
+NEED_GIB=24
+for w in "${WORKLOADS[@]}"; do
+  if [ "$w" = cthon ]; then NEED_GIB=$((24 + 32 * N)); fi
+done
+if [ "${ICBFS_MULTI_STORE:-minio}" = minio ]; then
+  minio_require_space "$NEED_GIB" || exit 1
 fi
 STAMP=$(date +%Y%m%d%H%M%S)
 FS="multi-$STAMP"
@@ -280,5 +303,8 @@ cli fs check -fs "$FS" -json > "$OUT/check.json" || true
 check "fs check finds nothing wrong" "grep -q '\"problems\":null' $OUT/check.json"
 grep -o '"directories":[0-9]*,"files":[0-9]*,"blocks":[0-9]*' "$OUT/check.json" >&2 || true
 grep -o '"unreachable":[0-9]*' "$OUT/check.json" >&2 || true
+if [ "${ICBFS_MULTI_STORE:-minio}" = minio ] && sp="$(minio_space 2>/dev/null)"; then
+  echo "minio space: ${ICBFS_MINIO_VM}: ${sp#* } GiB used, ${sp% *} GiB free of $ICBFS_MINIO_DATA (the run needed $NEED_GIB GiB)" >&2
+fi
 echo "logs: $OUT" >&2
 exit $fail
