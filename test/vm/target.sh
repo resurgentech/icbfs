@@ -242,7 +242,7 @@ vm_image_for() {
   icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-v2 4 2 - $fw" ;;
   icbfs-multi-*) echo "icbfs-multi-v2 1 1 - $fw" ;;
   icbfs-minio | icbfs-minio-*) echo "icbfs-minio-v2 2 1 160 $fw" ;;
-  icbfs-win11-test) echo "icbfs-win11-test.qcow2 8 4 - bios" ;;
+  icbfs-win11-test | icbfs-win11-test-*) echo "icbfs-win11-v2 8 4 - bios" ;;
   icbfs-winfsp-test | icbfs-winfsp-test-*) echo "icbfs-winfsp-v2 8 4 - bios" ;;
   *) return 1 ;;
   esac

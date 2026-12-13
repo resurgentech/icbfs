@@ -432,11 +432,15 @@ The VMs are guests on a lab host (a veritech), described in
   the modules' `just ci` runs on. Their build recipes are
   [test/images](../test/images/README.md). The Windows images are
   `icbfs-winfsp-v2` (for `icbfs-winfsp-test` and `icbfs-winfsp-test-*`)
-  and `icbfs-win11-test.qcow2` (`--firmware bios`). The old
-  `icbfs-winfsp-test.qcow2` stays in the store as the way back until
-  `icbfs-winfsp-v2` has passed the smoke and one ordinary Windows chain,
+  and `icbfs-win11-v2` (for `icbfs-win11-test` and `icbfs-win11-test-*`;
+  `--firmware bios`). The old `icbfs-win11-test.qcow2` stays in the store as
+  the way back until `icbfs-win11-v2` has passed the smoke and one ordinary
+  Windows chain (names-test and a `just bundle` deploy), then a later step
+  removes it on Jared's word. The old `icbfs-winfsp-test.qcow2` stays
+  the same way until `icbfs-winfsp-v2` has passed the smoke and one ordinary Windows chain,
   and is then removed by a later step on Jared's word.
-  <!-- cmemfs baseline counts on icbfs-winfsp-v2: to be added after the lab smoke --> A guest's way back is delete and create again.
+  A guest's way back is delete and create again.
+  <!-- cmemfs baseline counts on icbfs-winfsp-v2: to be added after the lab smoke -->
 - SSH to a Linux guest is `bot` at `<name>.<host>.vmtool` through the
   block `vmtool ssh-config` prints (the scripts write it to a file and
   use `ssh -F`); its paths are under `/home/bot`. `ICBFS_VM_SSH_KEY`

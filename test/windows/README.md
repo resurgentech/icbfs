@@ -45,7 +45,7 @@ grow the disk. `ICBFS_VM_POOL` defaults to `nvme-thin`.
 | guest | store image |
 |---|---|
 | `icbfs-winfsp-test`, `icbfs-winfsp-test-*` | `icbfs-winfsp-v2` (template) |
-| `icbfs-win11-test` | `icbfs-win11-test.qcow2` |
+| `icbfs-win11-test`, `icbfs-win11-test-*` | `icbfs-win11-v2` (template) |
 
 `icbfs-winfsp-v2` is a vmtool template, built from the old
 `icbfs-winfsp-test.qcow2` on a claimed veritech:
@@ -66,6 +66,16 @@ It is not sysprepped, as the old image was not. The old
 `icbfs-winfsp-test.qcow2` stays in the store as the way back until
 `icbfs-winfsp-v2` has passed the VM smoke and one ordinary Windows chain;
 a later step, on Jared's word, removes it.
+
+`icbfs-win11-v2` is built the same way as `icbfs-winfsp-v2`, with
+`icbfs-win11-build` from `icbfs-win11-test.qcow2` (and
+`ICBFS_WIN_VM=<host>/icbfs-win11-build` for the scripts). Administrator's
+auto-logon is left as the image has it. The old `icbfs-win11-test.qcow2`
+stays in the store as the way back until `icbfs-win11-v2` has passed the
+VM smoke and one ordinary Windows chain on it (names-test and a `just bundle`
+deploy); a later step, on Jared's word, removes it.
+`icbfs-win11-entra` matches neither pattern and is never created by a
+script.
 
 The images are the disks of the VMs `create-vm.sh` and `setup-vm.sh`
 built (below), moved to virtio disk and network, so a clone has what

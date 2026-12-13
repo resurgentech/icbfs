@@ -370,10 +370,23 @@ else fail "entra wait unreachable: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_WIN_VM=veritech04/icbfs-win11-test FAKE_VMTOOL_MISSING=icbfs-win11-test)
 script test/windows/wait-for-ssh.sh 60
-if [ $rc = 0 ] && called "^vmtool --json create veritech04/icbfs-win11-test icbfs-win11-test.qcow2 --no-wait --pool nvme-thin --memory 8 --vcpus 4 --firmware bios$" &&
-  ! called "virt-install" && ! called "qemu-img"; then
-  pass "a missing remote Windows guest is created from icbfs-win11-test.qcow2 (8 GiB, 4 vCPUs, bios, --no-wait, nvme-thin)"
-else fail "remote windows create: rc=$rc $(cat "$T/err")"; fi
+if [ $rc = 0 ] && called "^vmtool --json create veritech04/icbfs-win11-test icbfs-win11-v2 --no-wait --pool nvme-thin --memory 8 --vcpus 4 --firmware bios$" &&
+  ! called "create .*--disk-size" && ! called "virt-install" && ! called "qemu-img"; then
+  pass "a missing remote icbfs-win11-test is created from icbfs-win11-v2 (8 GiB, 4 vCPUs, bios, --no-wait, nvme-thin, no --disk-size)"
+else fail "icbfs-win11-test create: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_WIN_VM=veritech04/icbfs-win11-test-memfs FAKE_VMTOOL_MISSING=icbfs-win11-test-memfs)
+script test/windows/wait-for-ssh.sh 60
+if [ $rc = 0 ] && called "^vmtool --json create veritech04/icbfs-win11-test-memfs icbfs-win11-v2 --no-wait --pool nvme-thin --memory 8 --vcpus 4 --firmware bios$" &&
+  ! called "create .*--disk-size" && ! called "virt-install" && ! called "qemu-img"; then
+  pass "a missing remote icbfs-win11-test-memfs is created from icbfs-win11-v2 the same way"
+else fail "icbfs-win11-test-memfs create: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_WIN_VM=veritech04/icbfs-win11-entra FAKE_VMTOOL_MISSING=icbfs-win11-entra)
+script test/windows/wait-for-ssh.sh 60
+if [ $rc != 0 ] && grep -q "never created" "$T/err" && ! called "create" && ! called "virt-install" && ! called "qemu-img"; then
+  pass "a missing icbfs-win11-entra is still never created, whatever the win11 patterns"
+else fail "entra create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_WIN_VM=veritech04/icbfs-winfsp-test FAKE_VMTOOL_MISSING=icbfs-winfsp-test)
 script test/windows/wait-for-ssh.sh 60
