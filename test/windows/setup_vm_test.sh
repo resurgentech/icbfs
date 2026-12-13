@@ -31,6 +31,15 @@ check "the end names memfs-x64.exe in the newest SxS bin" '^\$memfs = .*\$\(\$sx
 check "the end tests that it is there" 'Test-Path \$memfs'
 check "the end looks for the memfs64 launcher entry" 'WinFsp\\Services\\memfs64'
 check "the end throws naming what is missing" 'throw .*memfs'
+# Defender may not answer straight after boot: its calls go through a
+# retry every 10 s for up to 2 minutes, then a throw.
+check "a Defender retry function is defined" '^function Invoke-DefenderRetry'
+check "the retry waits 10 s between tries" 'Start-Sleep -Seconds 10'
+check "the retry gives up after 2 minutes" 'AddMinutes\(2\)'
+check "the retry throws naming Defender" 'throw .*Defender'
+check "the exclusions go through the retry" 'Invoke-DefenderRetry .*Add-MpPreference -ExclusionPath'
+check "the signature allow goes through the retry" 'Invoke-DefenderRetry .*Add-MpPreference -ThreatIDDefaultAction_Ids'
+absent "no bare Add-MpPreference call" '^[[:space:]]*Add-MpPreference'
 # The check comes after the Path is set and before the script says it is done.
 last=$(grep -n "^'installed'" "$PS1" | tail -1 | cut -d: -f1)
 chk=$(grep -n 'memfs-x64\.exe' "$PS1" | tail -1 | cut -d: -f1)

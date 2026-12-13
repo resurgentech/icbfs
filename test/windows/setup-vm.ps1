@@ -25,13 +25,29 @@ function Install-Msi($url, $file, $props = '') {
 # (sqlite_g_*.go) and blocks the build. Keep it out of the module cache,
 # the build cache and the working tree the runners copy in, but on
 # everywhere else.
+#
+# Straight after boot Defender may not answer yet: Add-MpPreference fails
+# (HRESULT 0x800106ba) and works a minute later. So each call is tried
+# every 10 s for up to 2 minutes before the script gives up.
+function Invoke-DefenderRetry([scriptblock]$call) {
+  $deadline = (Get-Date).AddMinutes(2)
+  while ($true) {
+    try { & $call; return }
+    catch {
+      if ((Get-Date) -ge $deadline) {
+        throw "Defender did not answer within 2 minutes ($call): $_"
+      }
+      Start-Sleep -Seconds 10
+    }
+  }
+}
 foreach ($dir in "$env:USERPROFILE\go", "$env:LOCALAPPDATA\go-build", 'C:\icbfs-test') {
-  Add-MpPreference -ExclusionPath $dir
+  Invoke-DefenderRetry { Add-MpPreference -ExclusionPath $dir }
 }
 # And allow that one signature (TrojanDropper:VBS/Mikey.A!MSR), in case
 # it's hit before the exclusions apply. Go remembers a blocked read in
 # its build cache, so after a block: go clean -cache.
-Add-MpPreference -ThreatIDDefaultAction_Ids 2147750906 -ThreatIDDefaultAction_Actions Allow
+Invoke-DefenderRetry { Add-MpPreference -ThreatIDDefaultAction_Ids 2147750906 -ThreatIDDefaultAction_Actions Allow }
 
 Install-Msi "https://go.dev/dl/go$GoVersion.windows-amd64.msi" 'go.msi'
 
