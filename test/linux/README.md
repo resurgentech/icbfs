@@ -39,7 +39,10 @@ with `vmtool create <host>/<name> <image> --playbook rotate_bot.yml
 --pool ${ICBFS_VM_POOL:-nvme-thin} --memory <m> --vcpus <n>` (and
 `--comment "$ICBFS_VM_COMMENT"` when that is set), and no `--no-wait`:
 create waits for the guest's address and SSH, gives it a `bot` key of
-its own with `rotate_bot.yml`, and reboots it. No `--disk-size`; no
+its own with `rotate_bot.yml`, and reboots it. The MinIO guests
+(`icbfs-minio`, `icbfs-minio-*`, so a per-run `icbfs-minio-multi-<hex>`
+too) get `--disk-size 160` (GiB); the fuse and multi guests get no
+`--disk-size` and are made at their template's size. No
 `--firmware`, so the images boot under vmtool's default (EFI;
 `ICBFS_VM_LINUX_FIRMWARE` names another). `ICBFS_VM_POOL` defaults to
 `nvme-thin`. The images are the `-v2` templates in the store, built as
