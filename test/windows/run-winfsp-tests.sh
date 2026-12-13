@@ -56,9 +56,10 @@ ok=$(grep -cE '^[a-z0-9_]+\.+ OK ' "$result")
 # The runner's own lines ("name ... MOUNT-FAILED") have a space before the dots.
 bad=$(grep -E '^[a-z0-9_]+ ?\.+ (KO|TIMEOUT|MOUNT-FAILED)' "$result")
 # Case-sensitive: getfileinfo_name_test reopens a file under another
-# case, and fails as WinFsp's own memfs does (docs/testing.md). Accepted
-# there; reported if it starts passing, so this can't go stale.
-if [ "$TARGET" = icbfs-cs ]; then
+# case, and fails on icbfs as on WinFsp's own memfs (docs/testing.md).
+# Accepted on both case-sensitive targets, icbfs-cs and cmemfs-cs;
+# reported if it starts passing, so this can't go stale.
+if [ "$TARGET" = icbfs-cs ] || [ "$TARGET" = cmemfs-cs ]; then
   if echo "$bad" | grep -q '^getfileinfo_name_test'; then
     bad=$(echo "$bad" | grep -v '^getfileinfo_name_test' || true)
     echo "accepted: getfileinfo_name_test (case-sensitive, as memfs)" >&2

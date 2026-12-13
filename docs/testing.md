@@ -350,7 +350,8 @@ test/windows/run-winfsp-tests.sh icbfs-cs    # case-sensitive
 
 **Case-sensitive:** `getfileinfo_name_test` fails, because it reopens a
 file under a different case. WinFsp's own memfs fails it the same way when
-case-sensitive.
+case-sensitive. The runner accepts that one failure on `icbfs-cs` and
+`cmemfs-cs`, and says so if it starts passing.
 
 ## End-to-end runs
 
@@ -448,8 +449,8 @@ The VMs are guests on a lab host (a veritech), described in
   MSI's `F.Developer` feature), so the `cmemfs` targets run WinFsp's own
   baseline. On a fresh `icbfs-winfsp-v2` clone (2026-12-13):
   `cmemfs-ci` OK 78, nothing else; `cmemfs-cs` OK 77 and one KO,
-  `getfileinfo_name_test` (the case-sensitive reopen under another case
-  that `icbfs-cs` accepts), so `cmemfs-cs` exits 1 on memfs itself.
+  `getfileinfo_name_test` (the case-sensitive reopen under another case),
+  which the runner accepts on `cmemfs-cs` as on `icbfs-cs`, so both exit 0.
 - SSH to a Linux guest is `bot` at `<name>.<host>.vmtool` through the
   block `vmtool ssh-config` prints (the scripts write it to a file and
   use `ssh -F`); its paths are under `/home/bot`. `ICBFS_VM_SSH_KEY`
