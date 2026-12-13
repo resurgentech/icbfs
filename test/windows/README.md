@@ -44,8 +44,28 @@ grow the disk. `ICBFS_VM_POOL` defaults to `nvme-thin`.
 
 | guest | store image |
 |---|---|
-| `icbfs-winfsp-test` | `icbfs-winfsp-test.qcow2` |
+| `icbfs-winfsp-test`, `icbfs-winfsp-test-*` | `icbfs-winfsp-v2` (template) |
 | `icbfs-win11-test` | `icbfs-win11-test.qcow2` |
+
+`icbfs-winfsp-v2` is a vmtool template, built from the old
+`icbfs-winfsp-test.qcow2` on a claimed veritech:
+
+1. `vmtool create <host>/icbfs-winfsp-build icbfs-winfsp-test.qcow2
+   --no-wait --pool nvme-thin --memory 8 --vcpus 4 --firmware bios
+   --comment ...`
+2. `test/windows/wait-for-ssh.sh`, then `test/windows/setup-vm.sh`, both with
+   `ICBFS_WIN_VM=<host>/icbfs-winfsp-build`. `setup-vm.ps1` installs WinFsp
+   with the F.Developer feature and checks that memfs runs.
+3. The setup downloads are removed from `C:\Windows\Temp` (winfsp-tests
+   stays), then `Stop-Computer -Force` over SSH.
+4. Once the VM is shut off: `vmtool templates save
+   <host>/icbfs-winfsp-build icbfs-winfsp-v2`, then `vmtool templates export
+   <host>/icbfs-winfsp-v2 --push`. The build VM is deleted.
+
+It is not sysprepped, as the old image was not. The old
+`icbfs-winfsp-test.qcow2` stays in the store as the way back until
+`icbfs-winfsp-v2` has passed the VM smoke and one ordinary Windows chain;
+a later step, on Jared's word, removes it.
 
 The images are the disks of the VMs `create-vm.sh` and `setup-vm.sh`
 built (below), moved to virtio disk and network, so a clone has what

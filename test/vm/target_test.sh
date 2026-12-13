@@ -375,6 +375,20 @@ if [ $rc = 0 ] && called "^vmtool --json create veritech04/icbfs-win11-test icbf
   pass "a missing remote Windows guest is created from icbfs-win11-test.qcow2 (8 GiB, 4 vCPUs, bios, --no-wait, nvme-thin)"
 else fail "remote windows create: rc=$rc $(cat "$T/err")"; fi
 
+reset; ENVS=(ICBFS_WIN_VM=veritech04/icbfs-winfsp-test FAKE_VMTOOL_MISSING=icbfs-winfsp-test)
+script test/windows/wait-for-ssh.sh 60
+if [ $rc = 0 ] && called "^vmtool --json create veritech04/icbfs-winfsp-test icbfs-winfsp-v2 --no-wait --pool nvme-thin --memory 8 --vcpus 4 --firmware bios$" &&
+  ! called "create .*--disk-size" && ! called "virt-install" && ! called "qemu-img"; then
+  pass "a missing remote icbfs-winfsp-test is created from icbfs-winfsp-v2 (8 GiB, 4 vCPUs, bios, --no-wait, nvme-thin, no --disk-size)"
+else fail "icbfs-winfsp-test create: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_WIN_VM=veritech04/icbfs-winfsp-test-memfs FAKE_VMTOOL_MISSING=icbfs-winfsp-test-memfs)
+script test/windows/wait-for-ssh.sh 60
+if [ $rc = 0 ] && called "^vmtool --json create veritech04/icbfs-winfsp-test-memfs icbfs-winfsp-v2 --no-wait --pool nvme-thin --memory 8 --vcpus 4 --firmware bios$" &&
+  ! called "create .*--disk-size" && ! called "virt-install" && ! called "qemu-img"; then
+  pass "a missing remote icbfs-winfsp-test-memfs is created from icbfs-winfsp-v2 the same way"
+else fail "icbfs-winfsp-test-memfs create: rc=$rc $(cat "$T/err")"; fi
+
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test-2 FAKE_VMTOOL_MISSING=icbfs-fuse-test-2 ICBFS_VM_POOL=other-thin)
 script test/linux/wait-for-ssh.sh 60
 if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v2 --pool other-thin --memory 4 --vcpus 2 --playbook rotate_bot.yml$" &&

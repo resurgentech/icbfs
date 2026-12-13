@@ -431,8 +431,12 @@ The VMs are guests on a lab host (a veritech), described in
   `bot` key of its own; the fourth, `icbfs-ci-v2`, is the gate template
   the modules' `just ci` runs on. Their build recipes are
   [test/images](../test/images/README.md). The Windows images are
-  `icbfs-win11-test.qcow2` and `icbfs-winfsp-test.qcow2`
-  (`--firmware bios`). A guest's way back is delete and create again.
+  `icbfs-winfsp-v2` (for `icbfs-winfsp-test` and `icbfs-winfsp-test-*`)
+  and `icbfs-win11-test.qcow2` (`--firmware bios`). The old
+  `icbfs-winfsp-test.qcow2` stays in the store as the way back until
+  `icbfs-winfsp-v2` has passed the smoke and one ordinary Windows chain,
+  and is then removed by a later step on Jared's word.
+  <!-- cmemfs baseline counts on icbfs-winfsp-v2: to be added after the lab smoke --> A guest's way back is delete and create again.
 - SSH to a Linux guest is `bot` at `<name>.<host>.vmtool` through the
   block `vmtool ssh-config` prints (the scripts write it to a file and
   use `ssh -F`); its paths are under `/home/bot`. `ICBFS_VM_SSH_KEY`
