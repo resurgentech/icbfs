@@ -440,7 +440,12 @@ The VMs are guests on a lab host (a veritech), described in
   the same way until `icbfs-winfsp-v2` has passed the smoke and one ordinary Windows chain,
   and is then removed by a later step on Jared's word.
   A guest's way back is delete and create again.
-  <!-- cmemfs baseline counts on icbfs-winfsp-v2: to be added after the lab smoke -->
+- Both Windows images carry WinFsp's memfs (`setup-vm.ps1` installs the
+  MSI's `F.Developer` feature), so the `cmemfs` targets run WinFsp's own
+  baseline. On a fresh `icbfs-winfsp-v2` clone (2026-12-13):
+  `cmemfs-ci` OK 78, nothing else; `cmemfs-cs` OK 77 and one KO,
+  `getfileinfo_name_test` (the case-sensitive reopen under another case
+  that `icbfs-cs` accepts), so `cmemfs-cs` exits 1 on memfs itself.
 - SSH to a Linux guest is `bot` at `<name>.<host>.vmtool` through the
   block `vmtool ssh-config` prints (the scripts write it to a file and
   use `ssh -F`); its paths are under `/home/bot`. `ICBFS_VM_SSH_KEY`
