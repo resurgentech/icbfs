@@ -395,7 +395,10 @@ The VMs are guests on a lab host (a veritech), described in
 - The scripts do not claim the host: claim it and wait until it is
   usable first; they say so when vmtool cannot reach it.
 - A missing guest is created from its store image as a thin clone in
-  `${ICBFS_VM_POOL:-nvme-thin}`, with no `--disk-size`. The Linux images
+  `${ICBFS_VM_POOL:-nvme-thin}`, with no `--disk-size` except for the MinIO
+  guest (`icbfs-minio`, `icbfs-minio-*`), which is made with
+  `--disk-size 160` (GiB). A guest that already exists is never resized;
+  for an older MinIO guest run `vmtool resize-disk <host>/<vm> 160`. The Linux images
   are the `-v2` templates `icbfs-fuse-v2`, `icbfs-multi-v2` and
   `icbfs-minio-v2` (vmtool's default firmware), created with
   `--playbook rotate_bot.yml` and no `--no-wait`, so each clone has a

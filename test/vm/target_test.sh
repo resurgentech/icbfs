@@ -378,6 +378,7 @@ else fail "remote windows create: rc=$rc $(cat "$T/err")"; fi
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test-2 FAKE_VMTOOL_MISSING=icbfs-fuse-test-2 ICBFS_VM_POOL=other-thin)
 script test/linux/wait-for-ssh.sh 60
 if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v2 --pool other-thin --memory 4 --vcpus 2 --playbook rotate_bot.yml$" &&
+  ! called "create .*--disk-size" &&
   ! called "create .*--no-wait" && ! called "create .*--comment" && ! called "create .*--ssh-" && ! called "create .*--creds" &&
   grep "^ssh " "$FAKE_LOG" | grep -q "bot@icbfs-fuse-test-2.veritech02.vmtool"; then
   pass "a missing remote fuse guest is a clone of icbfs-fuse-v2 (4 GiB, 2 vCPUs, ICBFS_VM_POOL) with --playbook rotate_bot.yml and no --no-wait, and SSH is waited for as bot at its .vmtool name"
@@ -431,6 +432,7 @@ reset; ENVS=(ICBFS_VM_HOST=veritech02 "FAKE_VMTOOL_MISSING=icbfs-multi-1 icbfs-m
 script test/multi/create-vms.sh 2
 if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-multi-1 icbfs-multi-v2 --pool nvme-thin --memory 1 --vcpus 1 --playbook rotate_bot.yml$" &&
   called "^vmtool --json create veritech02/icbfs-multi-2 icbfs-multi-v2 --pool nvme-thin --memory 1 --vcpus 1 --playbook rotate_bot.yml$" &&
+  ! called "create .*--disk-size" &&
   ! called "create .*--no-wait" &&
   grep "^ssh " "$FAKE_LOG" | grep -q -- "-F $SSHCFG .*bot@icbfs-multi-2.veritech02.vmtool" &&
   none_of "virt-install" "qemu-img" "^virsh" "^sudo"; then

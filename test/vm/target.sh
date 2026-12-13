@@ -225,19 +225,25 @@ vm_target_ssh_opts() {
 # powers a guest off. icbfs-win11-entra is never created, cloned or
 # deleted here, only started and stopped like any other guest.
 
-# vm_image_for <name>: "<store image> <memory GiB> <vcpus> [firmware]" for
+# vm_image_for <name>: "<store image> <memory GiB> <vcpus> <disk GiB or -> [firmware]" for
 # a guest a remote run may create, or failure for any other name. Windows
 # stays BIOS (those disks were installed that way); the Linux images are
 # the -v2 templates of the store (test/images), which take what their base
 # boots with, vmtool's default unless ICBFS_VM_LINUX_FIRMWARE names another.
+# The disk field is a root size in GiB for vmtool create's --disk-size, or "-"
+# for none (the template's own size). It sits before firmware, which is often
+# empty, because read -r splits on whitespace and a blank field in the middle
+# would shift the rest; "-" keeps every field present. The MinIO guests
+# (icbfs-minio, icbfs-minio-*, so a per-run icbfs-minio-multi-<hex> too) get
+# 160; the others are created at their template's size.
 vm_image_for() {
   local fw="${ICBFS_VM_LINUX_FIRMWARE:-}"
   case "$1" in
-  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-v2 4 2 $fw" ;;
-  icbfs-multi-*) echo "icbfs-multi-v2 1 1 $fw" ;;
-  icbfs-minio | icbfs-minio-*) echo "icbfs-minio-v2 2 1 $fw" ;;
-  icbfs-win11-test) echo "icbfs-win11-test.qcow2 8 4 bios" ;;
-  icbfs-winfsp-test) echo "icbfs-winfsp-test.qcow2 8 4 bios" ;;
+  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-v2 4 2 - $fw" ;;
+  icbfs-multi-*) echo "icbfs-multi-v2 1 1 - $fw" ;;
+  icbfs-minio | icbfs-minio-*) echo "icbfs-minio-v2 2 1 160 $fw" ;;
+  icbfs-win11-test) echo "icbfs-win11-test.qcow2 8 4 - bios" ;;
+  icbfs-winfsp-test) echo "icbfs-winfsp-test.qcow2 8 4 - bios" ;;
   *) return 1 ;;
   esac
 }
@@ -320,7 +326,7 @@ vm_target_screenshot() {
 # new guest's --comment. A missing local one, and a missing
 # icbfs-win11-entra anywhere, is an error: the run path creates neither.
 vm_ensure_target() {
-  local t="$1" name state spec image mem cpus fw
+  local t="$1" name state spec image mem cpus disk fw
   name="$(vm_target_name "$t")"
   state="$(vm_target_state "$t")" || return 1
   [ "$state" != missing ] && return 0
@@ -333,12 +339,13 @@ vm_ensure_target() {
     return 1
   fi
   spec="$(vm_image_for "$name")" || { echo "$t does not exist, and no store image is known for $name" >&2; return 1; }
-  read -r image mem cpus fw <<<"$spec"
+  read -r image mem cpus disk fw <<<"$spec"
+  [ "$disk" = - ] && disk=
   echo "creating $t from $image" >&2
   local pre=() post=(--playbook rotate_bot.yml)
   if vm_target_is_windows "$t"; then pre=(--no-wait); post=(); fi
   vmtool_json "$(vm_target_host "$t")" create "$t" "$image" "${pre[@]}" --pool "${ICBFS_VM_POOL:-nvme-thin}" \
-    --memory "$mem" --vcpus "$cpus" ${fw:+--firmware "$fw"} "${post[@]}" ${ICBFS_VM_COMMENT:+--comment "$ICBFS_VM_COMMENT"} >/dev/null
+    --memory "$mem" --vcpus "$cpus" ${disk:+--disk-size "$disk"} ${fw:+--firmware "$fw"} "${post[@]}" ${ICBFS_VM_COMMENT:+--comment "$ICBFS_VM_COMMENT"} >/dev/null
 }
 
 # vm_target_delete <target>: a remote guest is vmtool delete; a local one

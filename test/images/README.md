@@ -70,6 +70,11 @@ the Go download with its checksum, timesyncd, the clean and its checks). Their
 contents follow the cloud-init lists the local guests use, with `bot` in place
 of `ubuntu`; none has a `ubuntu` user, a workstation key or `packer`.
 
+The scripts create an `icbfs-minio` or `icbfs-minio-*` guest with
+`--disk-size 160` (GiB), whatever the template's size; the fuse and multi guests
+are made at their template's size. A guest that already exists is not resized:
+for an older one, run `vmtool resize-disk <host>/<vm> 160`.
+
 ### icbfs-fuse-v2
 
 The guest of the `test/linux` runs (`icbfs-fuse-test`, `icbfs-fuse-test-2`).

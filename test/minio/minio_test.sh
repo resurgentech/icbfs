@@ -136,9 +136,9 @@ else fail "docker"; fi
 
 reset; ENVS=(ICBFS_MINIO_VM=veritech03/icbfs-minio FAKE_VMTOOL_STATE=missing)
 run 'minio_up && minio_down'
-if [ $rc = 0 ] && called "^vmtool --json create veritech03/icbfs-minio icbfs-minio-v2 --pool nvme-thin --memory 2 --vcpus 1 --playbook rotate_bot.yml$" &&
+if [ $rc = 0 ] && called "^vmtool --json create veritech03/icbfs-minio icbfs-minio-v2 --pool nvme-thin --memory 2 --vcpus 1 --disk-size 160 --playbook rotate_bot.yml$" &&
   ! called "create .*--no-wait"; then
-  pass "a missing MinIO guest is created from icbfs-minio-v2 with rotate_bot.yml and no --no-wait (ICBFS_MINIO_VM names it)"
+  pass "a missing MinIO guest is created from icbfs-minio-v2 with a 160 GiB root (--disk-size 160), rotate_bot.yml and no --no-wait (ICBFS_MINIO_VM names it)"
 else fail "create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_VM_HOST=veritech02)
