@@ -9,31 +9,31 @@ icbfs is tested in layers:
 
 ## Latest results
 
-Each run against a fresh store: MinIO unless the row says otherwise.
+Each run is against a fresh bucket on a MinIO VM unless the row says
+otherwise; the runs before December had MinIO in a container on the
+machine that ran them. Dates are UTC.
 
 | suite | when | where | result |
 |---|---|---|---|
-| Go tests (`-race`) | 2026-10-28 | Linux host, Docker; CI | every package with tests passes |
-| pjdfstest | 2026-10-28 | Ubuntu 24.04 VM, FUSE, root | 238 files, 8,798 assertions; 0 unexpected failures, 4 accepted |
+| Go tests (`-race`): `just ci`, and `just pre-merge` in four jobs | 2026-12-12 and 13 | Ubuntu 26.04 VM, 8 CPUs; MinIO in a container (`test/minio/gotest.sh`) | every package with tests passes; every part of `pre-merge` passes |
+| pjdfstest | 2026-12-12 | Ubuntu 26.04 VM, FUSE, root | 238 files, 8,798 assertions; 0 unexpected failures, 4 accepted |
 | pjdfstest, on AWS S3 and on Azure | 2026-10-18 | Linux VM, FUSE, root | the same on each: 0 unexpected failures, 4 accepted |
-| xfstests `-g quick` | 2026-10-16 | Ubuntu 24.04 VM, FUSE | 647 tests: 169 pass, 467 don't run, 11 fail, each listed with its reason |
-| several machines | 2026-10-28 | Linux VM and two small VMs, one MinIO | 3 machines: every workload passes (14 checks); `fs check` clean |
+| the mount helper | 2026-12-12 | Ubuntu 26.04 VM | 10 / 10 checks pass |
+| xfstests `-g quick` | 2026-12-12 to 13 | Ubuntu 26.04 VM, FUSE | did not finish in its 8-hour cap: 10 tests ran with no failure, 5 were not run (see [xfstests](#xfstests-linux)) |
+| several machines | 2026-12-13 | Ubuntu 26.04 VM and two small VMs, on a MinIO VM of its own | 3 machines: every workload passes (cthon in all groups); `fs check` clean |
 | several machines, on AWS S3 and on Azure | 2026-10-18 | 3 Linux VMs | all 8 workloads on each, fsstress at 2,000 operations per machine; `fs check` clean |
-| Connectathon (cthon04) | 2026-10-17 | Ubuntu 24.04 VM, FUSE | basic, general, special and lock tests all pass; one warning (lock 13.1, mandatory locking) |
+| Connectathon (cthon04), one machine | 2026-12-12 | Ubuntu 26.04 VM, FUSE | basic, general, special and lock tests all pass; one warning (lock 13.1, mandatory locking) |
 | Connectathon, on AWS S3 and on Azure | 2026-10-18 | Linux VM, FUSE | all groups pass on each; the same warning |
-| winfsp-tests `--external`, case-insensitive | 2026-10-28 | Windows Server 2025 VM | 78 / 78 pass (2026-10-17: also at `-meta-cache 0`) |
-| winfsp-tests `--external`, case-sensitive | 2026-10-28 | Windows Server 2025 VM | 77 / 78 pass; `getfileinfo_name_test` fails, as on WinFsp's memfs |
-| icbfs-sync end to end | 2026-10-28 | Windows Server 2025 VM | 12 / 12 checks pass; its Go tests pass on NTFS |
+| winfsp-tests `--external`, case-insensitive | 2026-12-12 | Windows Server 2025 VM | 78 / 78 pass (2026-10-17: also at `-meta-cache 0`) |
+| winfsp-tests `--external`, case-sensitive | 2026-12-13 | Windows Server 2025 VM | 77 / 78 pass; `getfileinfo_name_test` fails, as on WinFsp's memfs |
+| winfsp-tests on WinFsp's own memfs (`cmemfs-ci`, `cmemfs-cs`), the baseline | 2026-12-13 | Windows Server 2025 VM | `cmemfs-ci`: 78 pass, nothing else; `cmemfs-cs`: 77 pass, and `getfileinfo_name_test` fails, accepted as on `icbfs-cs` |
+| icbfs-sync end to end | 2026-12-12 | Windows Server 2025 VM | 12 / 12 checks pass; its Go tests pass on NTFS |
+| names Windows can't hold (`just names-test`) | 2026-12-12 | Windows Server 2025 VM | 443 checks pass, `RESULT done` |
+| names Windows can't hold (`just names-test`) | 2026-12-13 | Windows 11 LTSC 2024 VM | `RESULT done` |
 | the Windows package | 2026-10-28 | Windows Server 2025 VM | install, every check, repair and uninstall pass (`check-msi.ps1`); a real sign-in started the task in the user's session, without a window, with the user's key and the default log |
-| large files (6 GiB, opt-in) | 2026-10-14 | Ubuntu 24.04 VM | 7 / 7 checks pass (6 GiB written in 73 s; a one-byte edit in 22 s) |
+| large files (6 GiB, opt-in) | 2026-12-12 | Ubuntu 26.04 VM | 7 / 7 checks pass (6 GiB written in 41 s; a one-byte edit in 30 s) |
 | metadata copies (test/metadata) | 2026-10-24 | Ubuntu 24.04 VM, FUSE, root | `cp -a`, `cp -rp`, `rsync -aAXH(U)`, `tar --xattrs --acls`: all keep exactly what they keep on tmpfs |
 | metadata copies (test/metadata) | 2026-10-24 | Windows 11 VM, WinFsp | robocopy (`/COPY:DAT /DCOPY:DAT` and `/COPY:DATSO`), Copy-Item and DISM keep exactly what they keep on NTFS; hard links not compared (WinFsp can't make them); xcopy `/O` fails: WinFsp drops the inherited entries of an ACL given at create, leaving an empty DACL |
-
-A later xfstests quick run (2026-10-18, MinIO) stopped at its 8-hour limit
-partway through the group: 98 passed, and generic/103 and generic/213
-failed, both a preallocation past the space left, which want `ENOSPC` and
-got `EFBIG`. That is fixed since (2026-10-19, with a Go test of its own),
-but xfstests hasn't been run again to confirm it.
 
 ## Go tests
 
@@ -73,10 +73,10 @@ names it; it never starts a server of its own. The rows are TM-1 to TM-16 in
 
 ### Which gate when
 
-| recipe | what it runs | how long (lab runner) | when |
+| recipe | what it runs | how long (Ubuntu 26.04 VM, 8 CPUs, 18–20 GiB) | when |
 |---|---|---|---|
-| `just ci` | gofmt, `go mod tidy`, vet (Linux and Windows), build, `test-ci`: every package under `-race`, `pkg/drive/icbfsdrive` in six processes (the settle's `TestSettle*` and `TestST*` a process each) and `internal/icbfs` in two, split by test name, checked to have run each test once; the settle's short cases (`TestST9_LF17_ImmediateStopCutsTheSettle` for the sweeps, `TestST27_…` at three reads, the rows' own tests) | 8 min (rvt-r8, 2026-11-17, with the settle merged in; its longest process 7.3) | while working, and before a commit |
-| `just pre-merge` | `ci`; then `test-erase-full` (`EraseAll` at 100,000 entries on S3 and Azure fakes); then under `-race` with `ICBFS_PRE_MERGE=1`: `TestTreeMemory` (a walk and a hash rebuild over 30,000 items hold one folder), `TestZZFanout` at 2,000 files; then the settle's long tests under `-race` with `ICBFS_PRE_MERGE=1` (`TestBound16_…` batches against one call, `TestModelTwoLevels`, `TestST27_…` at every read); then `TestMountSmallWritesAreQuick` alone (a timing test); then `TestIT28_DatedWriteKilledIsDatedAtTheNextStart` at every request of a move, a removal, an add and a new version, in a folder of one block and of blocks of 4, without `-race` (about 2.5 min; five kill points in `ci`); then `TestT838_NoViewDiffers` without `-race` (eight shapes of items older than their folder built, every view compared at every date with the views of the code before rule 1.6-8, recorded once in `pkg/drive/icbfsdrive/testdata/t838-base-views.txt`: about a minute); then `just rows`. Before the body: `test-settle` (the settle's request and heap gates, cut sweeps, killed-write sweep and models, without `-race`) and `test-settle-review` (an immediate stop at every request, in one folder and a split one; the mutations) | `ci` and about 49 min more, measured in parts (2026-11-17): erase 3, the `-race` long tests 8, `TestIT28_…` at every request 2.5, `test-settle` 23, `test-settle-review` 12; past a 60-minute job, so on the lab run it as jobs: `ci`; `test-erase-full` and the body; `test-settle`; `test-settle-review` | once, before a merge that touches icbfs |
+| `just ci` | gofmt, `go mod tidy`, vet (Linux and Windows), build, `test-ci`: every package under `-race`, `pkg/drive/icbfsdrive` in six processes (the settle's `TestSettle*` and `TestST*` a process each) and `internal/icbfs` in two, split by test name, checked to have run each test once; the settle's short cases (`TestST9_LF17_ImmediateStopCutsTheSettle` for the sweeps, `TestST27_…` at three reads, the rows' own tests) | about 10 min (2026-12-12) | while working, and before a commit |
+| `just pre-merge` | `ci`; then `test-erase-full` (`EraseAll` at 100,000 entries on S3 and Azure fakes); then under `-race` with `ICBFS_PRE_MERGE=1`: `TestTreeMemory` (a walk and a hash rebuild over 30,000 items hold one folder), `TestZZFanout` at 2,000 files; then the settle's long tests under `-race` with `ICBFS_PRE_MERGE=1` (`TestBound16_…` batches against one call, `TestModelTwoLevels`, `TestST27_…` at every read); then `TestMountSmallWritesAreQuick` alone (a timing test); then `TestIT28_DatedWriteKilledIsDatedAtTheNextStart` at every request of a move, a removal, an add and a new version, in a folder of one block and of blocks of 4, without `-race` (about 2.5 min; five kill points in `ci`); then `TestT838_NoViewDiffers` without `-race` (eight shapes of items older than their folder built, every view compared at every date with the views of the code before rule 1.6-8, recorded once in `pkg/drive/icbfsdrive/testdata/t838-base-views.txt`: about a minute); then `just rows`. Before the body: `test-settle` (the settle's request and heap gates, cut sweeps, killed-write sweep and models, without `-race`) and `test-settle-review` (an immediate stop at every request, in one folder and a split one; the mutations) | `ci` and about 47 min more, measured as jobs (2026-12-12 and 13): `test-settle` 21, `test-settle-review` 12, `test-erase-full` and the body 14; past a 60-minute job, so on the lab run it as jobs: `ci`; `test-erase-full` and the body; `test-settle`; `test-settle-review` | once, before a merge that touches icbfs |
 | the VM suites below | pjdfstest, xfstests, several machines, winfsp-tests, sync | hours | before a release, or a change to the mount |
 
 Where a new test belongs:
