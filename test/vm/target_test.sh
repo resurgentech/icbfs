@@ -492,10 +492,16 @@ script test/linux/run-xfstests.sh 192.168.122.10 generic/001
 RULE='mount fstype=@{fuse_types} -> /mnt/{,**/},'
 PROFILE=/etc/apparmor.d/fusermount3
 LOCAL=/etc/apparmor.d/local/fusermount3
+# Each line (the mount rule and the two deny lines) goes through the same
+# grep -qxF / tee -a pair, and all of it comes before the one reload.
+LINES="  for line in \"\$rule\" 'deny capability dac_override,' 'deny capability setuid,'; do"
+RELOAD=$(grep -n "apparmor_parser -r $PROFILE" "$FAKE_LOG" | head -1 | cut -d: -f1)
+LOOP=$(grep -nxF -- "$LINES" "$FAKE_LOG" | head -1 | cut -d: -f1)
 if called "^if \[ -f $PROFILE \]" && grep -qxF -- "  rule='$RULE'" "$FAKE_LOG" &&
-  called "grep -qxF -- \"\$rule\" $LOCAL" && called "tee -a $LOCAL" &&
-  called "apparmor_parser -r $PROFILE" && called -- "-o allow_other,dev,suid"; then
-  pass "run-xfstests.sh's guest setup writes the fusermount3 rule once and reloads the profile, only if the profile exists; the mounts keep dev,suid"
+  [ -n "$LOOP" ] && [ -n "$RELOAD" ] && [ "$LOOP" -lt "$RELOAD" ] &&
+  called "grep -qxF -- \"\$line\" $LOCAL" && called "\"\$line\" | sudo tee -a $LOCAL" &&
+  [ "$(grep -c "apparmor_parser -r" "$FAKE_LOG")" = 1 ] && called -- "-o allow_other,dev,suid"; then
+  pass "run-xfstests.sh's guest setup writes the fusermount3 rule and the dac_override and setuid deny lines once each and reloads the profile, only if the profile exists; the mounts keep dev,suid"
 else fail "xfstests apparmor setup: rc=$rc $(cat "$T/err")"; fi
 
 echo

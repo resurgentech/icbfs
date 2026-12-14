@@ -188,7 +188,10 @@ On Ubuntu 26.04 the guest's `fusermount3` AppArmor profile lets a mount
 under `/mnt` through only with `nosuid,nodev`, and xfstests mounts as root
 with `dev,suid`. The script's guest setup therefore adds one rule to
 `/etc/apparmor.d/local/fusermount3` (once) and reloads the profile; a guest
-without the profile (24.04) is left alone.
+without the profile (24.04) is left alone. It also adds two lines,
+`deny capability dac_override,` and `deny capability setuid,`, so the
+capabilities the helper asks for as root are refused quietly and the
+mount leaves no `DENIED` lines in the kernel log.
 
 Of the quick group's 647 tests, 169 pass and 467 don't run: reflink and
 dedupe, block-device and shutdown tests, quotas, encryption, fs-verity,

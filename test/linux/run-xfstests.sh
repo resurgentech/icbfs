@@ -76,14 +76,20 @@ sudo mkdir -p $TEST_DIR $SCRATCH_MNT
 # under /mnt only with nosuid,nodev. The mounts below run as root with
 # dev,suid (generic/184, 434 and 633 pass only with them), so fusermount3
 # is denied. This local rule allows a FUSE mount of any type anywhere
-# under /mnt, whatever its options. It goes in the profile's local file,
-# once, and the profile is reloaded; 24.04 has no such profile and is
-# left alone.
+# under /mnt, whatever its options. Run by root, the helper also asks for
+# dac_override and setuid, which it doesn't need there: they're refused
+# and the mount works, but each refusal logs a DENIED line. Two deny
+# lines keep the refusal and drop the log lines; a deny outranks any
+# later allow, which is fine on a throwaway guest. Each line goes in the
+# profile's local file once, and the profile is reloaded; 24.04 has no
+# such profile and is left alone.
 if [ -f /etc/apparmor.d/fusermount3 ]; then
   rule='mount fstype=@{fuse_types} -> /mnt/{,**/},'
   sudo mkdir -p /etc/apparmor.d/local
-  sudo grep -qxF -- \"\$rule\" /etc/apparmor.d/local/fusermount3 2>/dev/null ||
-    printf '%s\n' \"\$rule\" | sudo tee -a /etc/apparmor.d/local/fusermount3 >/dev/null
+  for line in \"\$rule\" 'deny capability dac_override,' 'deny capability setuid,'; do
+    sudo grep -qxF -- \"\$line\" /etc/apparmor.d/local/fusermount3 2>/dev/null ||
+      printf '%s\n' \"\$line\" | sudo tee -a /etc/apparmor.d/local/fusermount3 >/dev/null
+  done
   sudo apparmor_parser -r /etc/apparmor.d/fusermount3
 fi
 # dev,suid: the tests use device nodes and setuid binaries, and the VM
