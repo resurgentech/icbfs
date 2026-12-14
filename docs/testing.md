@@ -77,7 +77,7 @@ names it; it never starts a server of its own. The rows are TM-1 to TM-16 in
 |---|---|---|---|
 | `just ci` | gofmt, `go mod tidy`, vet (Linux and Windows), build, `test-ci`: every package under `-race`, `pkg/drive/icbfsdrive` in six processes (the settle's `TestSettle*` and `TestST*` a process each) and `internal/icbfs` in two, split by test name, checked to have run each test once; the settle's short cases (`TestST9_LF17_ImmediateStopCutsTheSettle` for the sweeps, `TestST27_…` at three reads, the rows' own tests) | about 10 min (2026-12-12) | while working, and before a commit |
 | `just pre-merge` | `ci`; then `test-erase-full` (`EraseAll` at 100,000 entries on S3 and Azure fakes); then under `-race` with `ICBFS_PRE_MERGE=1`: `TestTreeMemory` (a walk and a hash rebuild over 30,000 items hold one folder), `TestZZFanout` at 2,000 files; then the settle's long tests under `-race` with `ICBFS_PRE_MERGE=1` (`TestBound16_…` batches against one call, `TestModelTwoLevels`, `TestST27_…` at every read); then `TestMountSmallWritesAreQuick` alone (a timing test); then `TestIT28_DatedWriteKilledIsDatedAtTheNextStart` at every request of a move, a removal, an add and a new version, in a folder of one block and of blocks of 4, without `-race` (about 2.5 min; five kill points in `ci`); then `TestT838_NoViewDiffers` without `-race` (eight shapes of items older than their folder built, every view compared at every date with the views of the code before rule 1.6-8, recorded once in `pkg/drive/icbfsdrive/testdata/t838-base-views.txt`: about a minute); then `just rows`. Before the body: `test-settle` (the settle's request and heap gates, cut sweeps, killed-write sweep and models, without `-race`) and `test-settle-review` (an immediate stop at every request, in one folder and a split one; the mutations) | `ci` and about 47 min more, measured as jobs (2026-12-12 and 13): `test-settle` 21, `test-settle-review` 12, `test-erase-full` and the body 14; past a 60-minute job, so on the lab run it as jobs: `ci`; `test-erase-full` and the body; `test-settle`; `test-settle-review` | once, before a merge that touches icbfs |
-| the VM suites below | pjdfstest, xfstests, several machines, winfsp-tests, sync | hours | before a release, or a change to the mount |
+| the VM suites below | pjdfstest, several machines, winfsp-tests, sync; xfstests only as an optional run of more than 8 hours (see [xfstests](#xfstests-linux)) | hours | before a release, or a change to the mount |
 
 Where a new test belongs:
 
@@ -181,8 +181,19 @@ test/linux/run-xfstests.sh <vm-ip> [check arguments]   (default: -g quick)
 
 The first run builds xfstests (pinned to a commit) on the VM. Failures
 not listed, with a reason, in `test/linux/xfstests-known.txt` fail the
-run. It is slow against an object store: the quick group takes most of a
-day, as every directory operation is a few store round trips.
+run. The script stops `check` after `XFSTESTS_TIMEOUT` (default `8h`);
+`XFSTESTS_FROM=generic/426` carries on a stopped run from that test.
+
+**An optional run, and its time.** xfstests is not one of the routine VM
+suites (`just vm-tests` leaves it out): it is run when a change calls for
+it, with its time planned for. The quick group has not finished within 8
+hours since October: against an object store, plan for a day or more,
+with `XFSTESTS_TIMEOUT` raised. Most of the time goes on a few tests
+(2026-12-12 to 13): generic/007 about 4.3 hours (15,459 s), generic/013
+1.8 hours, generic/008 1 hour, generic/011 and generic/006 about 12
+minutes each. A run of a named few takes minutes: `just xfstests
+generic/001 generic/184 generic/633` ran its three tests in under two
+minutes (2026-12-13; generic/001 107 s).
 
 On Ubuntu 26.04 the guest's `fusermount3` AppArmor profile lets a mount
 under `/mnt` through only with `nosuid,nodev`, and xfstests mounts as root
@@ -193,13 +204,35 @@ without the profile (24.04) is left alone. It also adds two lines,
 capabilities the helper asks for as root are refused quietly and the
 mount leaves no `DENIED` lines in the kernel log.
 
-Of the quick group's 647 tests, 169 pass and 467 don't run: reflink and
-dedupe, block-device and shutdown tests, quotas, encryption, fs-verity,
-swap files and the like. 11 fail, each listed with its reason, all
+**Now** (2026-12-12 to 13, Ubuntu 26.04 VM, a MinIO VM of 1 CPU and 2
+GiB): `-g quick` reached its 8-hour cap (28,918 s) after about 15 tests.
+10 ran with no failure: generic/001–003, 005–008, 011, 013 and 016. 5
+were not run, each for lack of a feature: generic/004 (`O_TMPFILE`), 009
+and 012 (fiemap), 014 (sparse files) and 015 (`_scratch_mkfs_sized`).
+
+**Ruled out: the MinIO VM's size.** generic/007 alone took 14,484 s with
+the MinIO VM at 8 CPUs and 8 GiB, and 13,974 s at 1 CPU and 2 GiB. The
+test is a long serial run of creates, renames and unlinks; its time is
+per operation.
+
+**Open: why it is slower than in October.** The cause is not known. One
+comparison is proposed and has not been run: generic/007 alone on
+October's icbfs and on today's, on the same guests.
+
+**History.** On 2026-10-16 (Ubuntu 24.04 VM, MinIO in a container on the
+machine running the tests) the quick group ran to the end. Of its 647 tests,
+169 passed and 467 didn't run: reflink and dedupe, block-device and
+shutdown tests, quotas, encryption, fs-verity, swap files and the like.
+11 failed, each listed with its reason in `xfstests-known.txt`, all
 outside icbfs's reach: opening by file handle (go-fuse has no FUSE export
 support), FIBMAP, the kernel FUSE side's setgid rule on writes, FUSE's
 asynchronous release of OFD locks, `/proc/locks`, and the declared size
-not being enforced.
+not being enforced. On 2026-10-18 (MinIO) a run stopped at its 8-hour
+limit partway through the group: 98 passed, and generic/103 and
+generic/213 failed, both a preallocation past the space left, which want
+`ENOSPC` and got `EFBIG`. That is fixed since (2026-10-19, with a Go test
+of its own), but xfstests has not confirmed it: the December run never
+reached those two tests.
 
 ### Connectathon (NFS)
 
@@ -416,7 +449,8 @@ From the repository root, `just pjdfstest`, `just xfstests [tests]`,
 run the VM suites (the Linux ones find the VM's address themselves).
 `just vm-tests` runs pjdfstest, the mount-helper test, the
 multi-machine set, both winfsp-tests runs and the sync test: not the
-large-file test, xfstests (most of a day), the single-machine Connectathon
+large-file test, xfstests (optional: its quick group runs more than 8
+hours, see [xfstests](#xfstests-linux)), the single-machine Connectathon
 run (`test/linux/run-cthon.sh`), or the metadata copies.
 
 The VMs are guests on a lab host (a veritech), described in
@@ -491,6 +525,9 @@ test/minio/down.sh             # delete the bucket and stop the forward; the gue
 
 ## Not tested
 
+- **xfstests' quick group to the end, since October:** the last run that
+  finished it was on 2026-10-16; the December run stopped at its 8-hour cap
+  (see [xfstests](#xfstests-linux)).
 - **xfstests on AWS S3 and Azure:** it has run against MinIO only. SQS
   notifications and Azure's change feed are tested against fakes.
 - **xfstests beyond the quick group**, and long fsx and fsstress runs.
