@@ -16,22 +16,24 @@ for the latest results.
 
 ## Where the VMs are
 
-The VMs are guests on a lab host (a veritech), reached through vmtool.
+The VMs are guests on a lab host, reached through vmtool.
 `ICBFS_WIN_VM` names one as a target (`test/vm/target.sh`):
 
-- `<host>/<name>`, such as `veritech04/icbfs-win11-test`: that guest on
+- `<host>/<name>`, such as `<host>/icbfs-win11-test`: that guest on
   that lab host, through `$VMTOOL_DIR/vmtool` (`VMTOOL_DIR` names the
   vmtool checkout, which holds its `config.yml`).
 - A bare name: `$ICBFS_VM_HOST/<name>` when `ICBFS_VM_HOST` is set;
   otherwise a guest in this machine's own libvirt (`virsh`).
-  `jetfire/<name>` is the same as a bare name on jetfire.
-- `icbfs-win11-entra` (icbfs-pro's Entra-joined machine) is the
+  `<local host>/<name>`, for the machine `VM_LOCAL_HOST` in
+  `test/vm/target.sh` names, is the same as a bare name on that machine.
+- `icbfs-win11-entra` (the Entra-joined machine of a repo built on
+  icbfs) is the
   exception: a bare `icbfs-win11-entra` is found from the store's
   inventory (`vmtool inventory --json`), never from `ICBFS_VM_HOST`.
 
 **Claim the host first.** The scripts never claim a lab host or wait for
 one. Whoever runs them (a person with `pwrwrdn`, an agent with the
-labtwo tools) claims the veritech and waits until it is usable; a host
+lab's tools) claims the lab host and waits until it is usable; a host
 vmtool cannot reach ends the script with a line that says so. Release
 the claim afterwards: a host with no claim powers down.
 
@@ -48,7 +50,7 @@ grow the disk. `ICBFS_VM_POOL` defaults to `nvme-thin`.
 | `icbfs-win11-test`, `icbfs-win11-test-*` | `icbfs-win11-v2` (template) |
 
 `icbfs-winfsp-v2` is a vmtool template, built from the old
-`icbfs-winfsp-test.qcow2` on a claimed veritech:
+`icbfs-winfsp-test.qcow2` on a claimed lab host:
 
 1. `vmtool create <host>/icbfs-winfsp-build icbfs-winfsp-test.qcow2
    --no-wait --pool nvme-thin --memory 8 --vcpus 4 --firmware bios
@@ -65,7 +67,7 @@ grow the disk. `ICBFS_VM_POOL` defaults to `nvme-thin`.
 It is not sysprepped, as the old image was not. The old
 `icbfs-winfsp-test.qcow2` stays in the store as the way back until
 `icbfs-winfsp-v2` has passed the VM smoke and one ordinary Windows chain;
-a later step, on Jared's word, removes it.
+a later step, on the maintainers' word, removes it.
 
 `icbfs-win11-v2` is built the same way as `icbfs-winfsp-v2`, with
 `icbfs-win11-build` from `icbfs-win11-test.qcow2` (and
@@ -73,7 +75,7 @@ a later step, on Jared's word, removes it.
 auto-logon is left as the image has it. The old `icbfs-win11-test.qcow2`
 stays in the store as the way back until `icbfs-win11-v2` has passed the
 VM smoke and one ordinary Windows chain on it (names-test and a `just bundle`
-deploy); a later step, on Jared's word, removes it.
+deploy); a later step, on the maintainers' word, removes it.
 `icbfs-win11-entra` matches neither pattern and is never created by a
 script.
 
@@ -208,7 +210,7 @@ icbfs-win11-test`) as `Administrator`, with the password in
 you're connected, the console shows the lock screen. `virt-manager`
 shows the console as well, but slowly. A guest on a lab host is on that
 host's private network; its console is Virtual Machine Manager over
-`qemu+ssh://<you>@<host>.labtwo/system`, with the host claimed.
+`qemu+ssh://<you>@<lab host>/system`, with the host claimed.
 
 Windows 11 Setup's TPM 2.0 and Secure Boot checks are skipped
 (`LabConfig` in `autounattend.xml`), so this VM boots as the Server one

@@ -39,7 +39,7 @@ machine that ran them. Dates are UTC.
 
 ```sh
 just test                     # go test ./... (needs Docker; the FUSE tests need /dev/fuse and fusermount3)
-just test-short               # skips the code-generator check
+just test-short               # -short: skips the long tests (the erase tests, the settle sweeps, a 65 MiB mirror write)
 just test-ci                  # with -race, as CI does
 just test-windows             # the packages that run on Windows without Docker
 just ci                       # the everyday gate: checks, build, test-ci
@@ -61,8 +61,8 @@ test that needs a server of its own asks for it with `miniotest.OwnServer`.
 Run one test by hand through the same route:
 
 ```sh
-just test -run TestName ./internal/icbfs                 # in the module
-test/minio/gotest.sh run go test -run TestName ./pkg/...  # or the script itself
+just test -run TestName                                  # every package, the tests of that name (the recipe adds ./...)
+test/minio/gotest.sh run go test -run TestName ./pkg/...  # one package or tree: the script itself
 test/minio/gotest.sh list                                # test servers on this machine: directory, run, created, alive or stale
 ```
 
@@ -75,8 +75,8 @@ names it; it never starts a server of its own. The rows are TM-1 to TM-16 in
 
 | recipe | what it runs | how long (Ubuntu 26.04 VM, 8 CPUs, 18–20 GiB) | when |
 |---|---|---|---|
-| `just ci` | gofmt, `go mod tidy`, vet (Linux and Windows), build, `test-ci`: every package under `-race`, `pkg/drive/icbfsdrive` in six processes (the settle's `TestSettle*` and `TestST*` a process each) and `internal/icbfs` in two, split by test name, checked to have run each test once; the settle's short cases (`TestST9_LF17_ImmediateStopCutsTheSettle` for the sweeps, `TestST27_…` at three reads, the rows' own tests) | about 10 min (2026-12-12) | while working, and before a commit |
-| `just pre-merge` | `ci`; then `test-erase-full` (`EraseAll` at 100,000 entries on S3 and Azure fakes); then under `-race` with `ICBFS_PRE_MERGE=1`: `TestTreeMemory` (a walk and a hash rebuild over 30,000 items hold one folder), `TestZZFanout` at 2,000 files; then the settle's long tests under `-race` with `ICBFS_PRE_MERGE=1` (`TestBound16_…` batches against one call, `TestModelTwoLevels`, `TestST27_…` at every read); then `TestMountSmallWritesAreQuick` alone (a timing test); then `TestIT28_DatedWriteKilledIsDatedAtTheNextStart` at every request of a move, a removal, an add and a new version, in a folder of one block and of blocks of 4, without `-race` (about 2.5 min; five kill points in `ci`); then `TestT838_NoViewDiffers` without `-race` (eight shapes of items older than their folder built, every view compared at every date with the views of the code before rule 1.6-8, recorded once in `pkg/drive/icbfsdrive/testdata/t838-base-views.txt`: about a minute); then `just rows`. Before the body: `test-settle` (the settle's request and heap gates, cut sweeps, killed-write sweep and models, without `-race`) and `test-settle-review` (an immediate stop at every request, in one folder and a split one; the mutations) | `ci` and about 47 min more, measured as jobs (2026-12-12 and 13): `test-settle` 21, `test-settle-review` 12, `test-erase-full` and the body 14; past a 60-minute job, so on the lab run it as jobs: `ci`; `test-erase-full` and the body; `test-settle`; `test-settle-review` | once, before a merge that touches icbfs |
+| `just ci` | gofmt, `go mod tidy`, vet (Linux and Windows), build, `only-helper` (no Go file outside `internal/testutil/miniotest` imports the container library), `gotest-script` (`test/minio/gotest.sh`'s own test, on Docker), `setup-vm-test` (a text test of `test/windows/setup-vm.ps1`), `test-ci`: every package under `-race`, `pkg/drive/icbfsdrive` in six processes (the settle's `TestSettle*` and `TestST*` a process each) and `internal/icbfs` in two, split by test name, checked to have run each test once; the settle's short cases (`TestST9_LF17_ImmediateStopCutsTheSettle` for the sweeps, `TestST27_…` at three reads, the rows' own tests) | about 10 min (2026-12-12) | while working, and before a commit |
+| `just pre-merge` | `ci`; then `test-erase-full` (`EraseAll` at 100,000 entries on S3 and Azure fakes); then under `-race` with `ICBFS_PRE_MERGE=1`: `TestTreeMemory` (a walk and a hash rebuild over 30,000 items hold one folder), `TestZZFanout` at 2,000 files; then the settle's long tests under `-race` with `ICBFS_PRE_MERGE=1` (`TestBound16_…` batches against one call, `TestModelTwoLevels`, `TestST27_…` at every read); then `TestT838_NoViewDiffers` without `-race` (eight shapes of items older than their folder built, every view compared at every date with the views of the code before rule 1.6-8, recorded once in `pkg/drive/icbfsdrive/testdata/t838-base-views.txt`: about a minute); then `TestMountSmallWritesAreQuick` alone (a timing test); then `TestIT28_DatedWriteKilledIsDatedAtTheNextStart` at every request of a move, a removal, an add and a new version, in a folder of one block and of blocks of 4, without `-race` (about 2.5 min; five kill points in `ci`); then `just rows`. Before the body: `test-settle` (the settle's request and heap gates, cut sweeps, killed-write sweep and models, without `-race`) and `test-settle-review` (an immediate stop at every request, in one folder and a split one; the mutations) | `ci` and about 47 min more, measured as jobs (2026-12-12 and 13): `test-settle` 21, `test-settle-review` 12, `test-erase-full` and the body 14; past a 60-minute job, so on the lab run it as jobs: `ci`; `test-erase-full` and the body; `test-settle`; `test-settle-review` | once, before a merge that touches icbfs |
 | the VM suites below | pjdfstest, several machines, winfsp-tests, sync; xfstests only as an optional run of more than 8 hours (see [xfstests](#xfstests-linux)) | hours | before a release, or a change to the mount |
 
 Where a new test belongs:
@@ -109,7 +109,7 @@ row's id at the start of its name (`TestLF4_KilledBetweenTheWriteAndItsRows`,
 tests carry.
 
 A MinIO that answers its liveness check can refuse the first request for a
-moment, so each test's first request is retried for up to ten seconds.
+moment, so each test's first request is retried for up to a minute.
 
 On Ubuntu 25.04 and later the AppArmor profile of `fusermount3` allows
 FUSE mounts only under `$HOME`, `/mnt`, `/media`, `/run/user` and `/tmp`:
@@ -122,10 +122,10 @@ runners (Docker and FUSE available), and `just build-windows` and
 
 `just test-settle-review` (in `pre-merge`, not in `ci`) proves rows ST-1, ST-9, ST-15 and LF-17 of interloc's `docs/STATES.md` at every request of a settle (`TestST9_ImmediateStopAtEveryRequest`, in one folder and in a split one), and that the tests of rows ST-3, ST-5, ST-6, ST-7, ST-9, ST-11, ST-14, ST-16, ST-19, ST-20, ST-22, ST-24, ST-27, ST-26, LF-2 (`icbfsat`), LF-27, LF-28, CH-4, CH-5 (a record of many app keys), CH-13 and PS-31 (the settle's progress reports, T83-9) each fail when that row is broken (`test/settle-mutations/run.sh`).
 
-- Each test that needs storage starts its own MinIO container through
 - Each test that needs storage gets a new versioned bucket on the run's
   MinIO (`internal/testutil/miniotest`; see "Where a Go test's store comes
   from").
+- `internal/fuseserver`'s tests mount real FUSE filesystems in the test
   process, and run helper processes for the cross-process lock tests.
 
 What they cover:
@@ -284,6 +284,10 @@ just multi-test [workload]  # test/multi/run-multi.sh
 | fsstress | 2,000 random operations in a directory of its own | `fs check` |
 | cthon | Connectathon's basic, general, special and lock tests, in a directory of its own (built by `test/linux/run-cthon.sh`) | every group passes everywhere |
 
+fsstress and cthon are skipped (a `SKIP` line) unless xfstests (`just
+xfstests`) and cthon04 (`test/linux/run-cthon.sh`) were built on the Linux
+VM first.
+
 **The MinIO guest of a multi-test run, and its space.** On a remote run
 (`ICBFS_VM_HOST` set) that names no MinIO (`ICBFS_MINIO_VM`,
 `ICBFS_MINIO_VM_ENDPOINT`), `run-multi.sh` runs on a guest of its own,
@@ -296,8 +300,9 @@ shared with other runs fills. The run needs `24 + 32 x N` GiB with cthon
 among the workloads (N machines; 120 for three), 24 otherwise. Before
 mounting anything it reads the free space of the MinIO guest's
 `/var/lib/minio` (`df -BG`) and exits with one line if it is under the
-need; this also holds for a MinIO you name. At the end it logs the
-guest's used and free space ("minio space:"). Measured on veritech04
+need; this also holds for a guest you name with `ICBFS_MINIO_VM` (a bare
+`ICBFS_MINIO_VM_ENDPOINT` is not checked). At the end it logs the
+guest's used and free space ("minio space:"). Measured on a lab host
 (2026-12-13), three machines, every workload: the guest's data folder
 peaked at 107 GiB used (44 free) of its 160 GiB disk, against the
 computed need of 120; it started at 11 GiB used, so cthon's special
@@ -445,7 +450,7 @@ case-sensitive. The runner accepts that one failure on `icbfs-cs` and
 
 From the repository root, `just pjdfstest`, `just xfstests [tests]`,
 `just mount-helper-test`, `just largefile-test`,
-`just winfsp-tests [icbfs-ci|icbfs-cs|cmemfs-ci]` and `just sync-test`
+`just winfsp-tests [icbfs-ci|icbfs-cs|cmemfs-ci|cmemfs-cs]` and `just sync-test`
 run the VM suites (the Linux ones find the VM's address themselves).
 `just vm-tests` runs pjdfstest, the mount-helper test, the
 multi-machine set, both winfsp-tests runs and the sync test: not the
@@ -453,7 +458,7 @@ large-file test, xfstests (optional: its quick group runs more than 8
 hours, see [xfstests](#xfstests-linux)), the single-machine Connectathon
 run (`test/linux/run-cthon.sh`), or the metadata copies.
 
-The VMs are guests on a lab host (a veritech), described in
+The VMs are guests on a lab host, described in
 [test/linux](../test/linux/README.md) and
 [test/windows](../test/windows/README.md). In short:
 
@@ -462,7 +467,12 @@ The VMs are guests on a lab host (a veritech), described in
   that host (unset: this machine's own libvirt).
 - The scripts do not claim the host: claim it and wait until it is
   usable first; they say so when vmtool cannot reach it.
-- A missing guest is created from its store image as a thin clone in
+- A missing guest is created from its store image only by
+  `test/linux/wait-for-ssh.sh` and `test/windows/wait-for-ssh.sh`,
+  `just multi-vms`, and the MinIO runs (for the MinIO guest). The run
+  scripts (`just pjdfstest` and the rest) only look up the guest's
+  address, and fail at once on a host without it, so on a fresh host run
+  `wait-for-ssh.sh` first. A guest is made as a thin clone in
   `${ICBFS_VM_POOL:-nvme-thin}`, with no `--disk-size` except for the MinIO
   guest (`icbfs-minio`, `icbfs-minio-*`), which is made with
   `--disk-size 160` (GiB). A guest that already exists is never resized;
@@ -474,13 +484,13 @@ The VMs are guests on a lab host (a veritech), described in
   the modules' `just ci` runs on. Their build recipes are
   [test/images](../test/images/README.md). The Windows images are
   `icbfs-winfsp-v2` (for `icbfs-winfsp-test` and `icbfs-winfsp-test-*`)
-  and `icbfs-win11-v2` (for `icbfs-win11-test` and `icbfs-win11-test-*`;
-  `--firmware bios`). The old `icbfs-win11-test.qcow2` stays in the store as
+  and `icbfs-win11-v2` (for `icbfs-win11-test` and `icbfs-win11-test-*`),
+  both made with `--firmware bios`. The old `icbfs-win11-test.qcow2` stays in the store as
   the way back until `icbfs-win11-v2` has passed the smoke and one ordinary
   Windows chain (names-test and a `just bundle` deploy), then a later step
-  removes it on Jared's word. The old `icbfs-winfsp-test.qcow2` stays
+  removes it on the maintainers' word. The old `icbfs-winfsp-test.qcow2` stays
   the same way until `icbfs-winfsp-v2` has passed the smoke and one ordinary Windows chain,
-  and is then removed by a later step on Jared's word.
+  and is then removed by a later step on the maintainers' word.
   A guest's way back is delete and create again.
 - Both Windows images carry WinFsp's memfs (`setup-vm.ps1` installs the
   MSI's `F.Developer` feature), so the `cmemfs` targets run WinFsp's own
@@ -491,9 +501,10 @@ The VMs are guests on a lab host (a veritech), described in
 - SSH to a Linux guest is `bot` at `<name>.<host>.vmtool` through the
   block `vmtool ssh-config` prints (the scripts write it to a file and
   use `ssh -F`); its paths are under `/home/bot`. `ICBFS_VM_SSH_KEY`
-  (default `~/.ssh/id_ed25519`) is for Windows guests and guests in this
-  machine's own libvirt only, through `vmtool tunnel` as the
-  ProxyCommand. A screenshot is `vmtool screenshot`.
+  (default `~/.ssh/id_ed25519`) is the key for a Windows guest on a lab
+  host (given to ssh with `-i`, `vmtool tunnel` as the ProxyCommand) and
+  the key a Windows guest in this machine's own libvirt is made to let
+  in (its public half goes on the answer ISO). A screenshot is `vmtool screenshot`.
 
 Every VM run makes a bucket of its own on the MinIO guest
 (`test/minio/with-minio.sh`) and deletes it afterwards, however the run

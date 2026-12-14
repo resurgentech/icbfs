@@ -55,7 +55,7 @@ size is every clone's minimum). It holds Go (the go.dev tarball in
 `jq`, `rsync`, `tmux`, the .NET 10 SDK (telemetry off), `shellcheck` v0.10.0,
 and linger for `bot` so a job outlives its ssh session. Pinned versions and
 checksums are at the top of `ci.sh`. The Go module cache (`~bot/go`) and the
-NuGet cache (`~bot/.nuget`) are warm for every module of icbfs-pro, from one tar
+NuGet cache (`~bot/.nuget`) are warm for every module of a repo built on icbfs, from one tar
 of its tree at main with `icbfs/` filled in; the tree is removed again and the
 build cache cleared. Not in it: `gh`, `protoc` and code generators, Node, GTK
 headers.

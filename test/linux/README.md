@@ -9,18 +9,19 @@ for the latest results.
 
 ## Where the VM is
 
-The VM is a guest on a lab host (a veritech), reached through vmtool.
+The VM is a guest on a lab host, reached through vmtool.
 `ICBFS_TEST_VM` (default `icbfs-fuse-test`; `icbfs-fuse-test-2` for a
 second run at once) names it as a target (`test/vm/target.sh`):
 `<host>/<name>` is that guest on that lab host, through
 `$VMTOOL_DIR/vmtool` (`VMTOOL_DIR` names the vmtool checkout); a bare
 name is `$ICBFS_VM_HOST/<name>` when `ICBFS_VM_HOST` is set, otherwise a
-guest in this machine's own libvirt (`virsh`); `jetfire/<name>` is the
-same as a bare name on jetfire.
+guest in this machine's own libvirt (`virsh`); `<local host>/<name>`,
+for the machine `VM_LOCAL_HOST` in `test/vm/target.sh` names, is the same
+as a bare name on that machine.
 
 **Claim the host first.** The scripts never claim a lab host or wait for
 one. Whoever runs them (a person with `pwrwrdn`, an agent with the
-labtwo tools) claims the veritech and waits until it is usable; a host
+lab's tools) claims the lab host and waits until it is usable; a host
 vmtool cannot reach ends the script with a line that says so. Release
 the claim afterwards: a host with no claim powers down.
 
