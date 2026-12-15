@@ -193,8 +193,8 @@ about 12 minutes each. The runner therefore shortens those three on the VM
 (`test/linux/xfstests-shorten.sh`): generic/007 at 10,000 nametest
 iterations, its expected output made again by the same nametest on the
 VM's own disk; generic/013 at fsstress count 200; generic/008 at block size
-4096 only. They check the same things fewer times, in about an hour
-together. Upstream's sizes: `XFSTESTS_007_ITERATIONS=100000
+4096 only. They check the same things fewer times: on a lab guest
+(2026-12-15) 195 s, 7 s and 70 s. Upstream's sizes: `XFSTESTS_007_ITERATIONS=100000
 XFSTESTS_013_COUNT=1000 XFSTESTS_008_SIZES="1024 2048 4096 65536"`. The
 whole quick group has not been timed in one run since; `XFSTESTS_TIMEOUT`
 (default 8h) bounds it. A run of a named few takes minutes: `just xfstests
