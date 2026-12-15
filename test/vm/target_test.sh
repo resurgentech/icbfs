@@ -23,6 +23,13 @@ mkdir -p "$ICBFS_TEST_HOME"
 # The ssh config a run writes from vmtool ssh-config (test/vm/target.sh).
 SSHCFG="$ICBFS_TEST_HOME/test/vm/work/ssh-config"
 
+# hostname -s is the local host (test/vm/target.sh); the fixtures' is jetfire.
+cat >"$FAKE/hostname" <<'EOF'
+#!/bin/bash
+echo "${FAKE_HOSTNAME:-jetfire}"
+EOF
+chmod +x "$FAKE/hostname"
+
 export FAKE_STATE="$T/state"
 mkdir -p "$FAKE_STATE"
 # A guest's state is $FAKE_STATE/<name> once a call has changed it, else
@@ -150,7 +157,7 @@ called() { grep -q -- "$1" "$FAKE_LOG"; }
 # commands; stdout to $T/out, stderr to $T/err, status in $rc.
 run() {
   local lib="$1"; shift
-  env -u ICBFS_VM_HOST -u ICBFS_TEST_VM -u ICBFS_WIN_VM "${ENVS[@]}" \
+  env -u ICBFS_VM_HOST -u ICBFS_TEST_VM -u ICBFS_WIN_VM -u ICBFS_VM_LOCAL_HOST "${ENVS[@]}" \
     bash -c "source '$REPO/$lib' && $*" >"$T/out" 2>"$T/err"
   rc=$?
 }
@@ -206,6 +213,24 @@ if [ $rc = 0 ] && [ "$(head -1 "$T/out")" = icbfs-fuse-test-2 ] &&
   called "^virsh domifaddr icbfs-fuse-test-2" && ! called "^vmtool"; then
   pass "jetfire/<name> is local virsh"
 else fail "jetfire/<name>: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
+
+reset; ENVS=(FAKE_HOSTNAME=ws1 ICBFS_TEST_VM=ws1/icbfs-fuse-test-2)
+run test/linux/lib.sh 'echo "$VM_TARGET"'
+if [ $rc = 0 ] && [ "$(head -1 "$T/out")" = icbfs-fuse-test-2 ]; then
+  pass "the local host is this machine's short host name: <it>/<name> is local virsh"
+else fail "local host from hostname: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
+
+reset; ENVS=(FAKE_HOSTNAME=ws1 ICBFS_TEST_VM=jetfire/icbfs-fuse-test-2)
+run test/linux/lib.sh 'echo "$VM_TARGET"'
+if [ $rc = 0 ] && [ "$(head -1 "$T/out")" = jetfire/icbfs-fuse-test-2 ]; then
+  pass "another machine's <host>/<name> stays remote"
+else fail "other host remote: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
+
+reset; ENVS=(FAKE_HOSTNAME=ws1 ICBFS_VM_LOCAL_HOST=ws3 ICBFS_TEST_VM=ws3/icbfs-fuse-test-2)
+run test/linux/lib.sh 'echo "$VM_TARGET"'
+if [ $rc = 0 ] && [ "$(head -1 "$T/out")" = icbfs-fuse-test-2 ]; then
+  pass "ICBFS_VM_LOCAL_HOST overrides the host name"
+else fail "ICBFS_VM_LOCAL_HOST: rc=$rc out=$(cat "$T/out") $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_VM_HOST=veritech02 ICBFS_WIN_VM=veritech04/icbfs-win11-test)
 run test/windows/lib.sh 'ip=$(vm_ip) && ssh_vm "$ip" hostname'

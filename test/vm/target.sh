@@ -31,7 +31,9 @@
 # vmtool reads config.yml from its working directory, so it is always run
 # in $VMTOOL_DIR (the vmtool checkout).
 
-VM_LOCAL_HOST=jetfire
+# The machine running the test, as the lab's inventory names it: its own
+# guests are local virsh. ICBFS_VM_LOCAL_HOST, else the short host name.
+VM_LOCAL_HOST="${ICBFS_VM_LOCAL_HOST:-$(hostname -s)}"
 VM_ENTRA=icbfs-win11-entra
 # The key the guests let in. ICBFS_VM_SSH_KEY once named the public half
 # (test/windows/build-answer-iso.sh), so a trailing .pub is dropped.
