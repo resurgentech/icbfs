@@ -2,9 +2,10 @@
 # What a WinFsp mount does today with names Windows can't hold, on the
 # Windows VM: a primary-POSIX filesystem holding them (made through the
 # core by namesfixture), listed, opened, renamed and deleted through a
-# mount, and a primary-Windows one as the control. It asserts nothing about
-# the outcomes; it passes when the script runs to the end and prints its
-# table (RESULT done). Best on the Windows 11 VM (ICBFS_WIN_VM=icbfs-win11-test).
+# mount, and a primary-Windows one as the control. It prints a table and
+# checks each name's outcome; it prints RESULT done only when every check
+# passed, else exits 1. The VM is ICBFS_WIN_VM (default icbfs-winfsp-test,
+# test/windows/lib.sh).
 #
 #   run-names-test.sh [--no-deploy]
 #

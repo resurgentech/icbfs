@@ -16,8 +16,8 @@
 # --comment says so (docs/testing.md, "Several machines", says how to
 # find and remove one). Nothing here claims
 # the lab host: the agent claims it and waits until it is usable first.
-# The Go unit tests don't use this: they start their own MinIO through
-# testcontainers.
+# The Go unit tests don't use this: they use the run's own server from
+# test/minio/gotest.sh, through internal/testutil/miniotest.
 #
 # This machine reaches MinIO through an ssh -N -L forward (as bot at
 # <name>.<host>.vmtool, vmtool ssh-config) to the guest's 127.0.0.1:9000: ICBFS_MINIO_ENDPOINT.

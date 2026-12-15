@@ -6,7 +6,7 @@
 #
 #   test/aws/run-conformance.sh [go test flags]
 #
-# .env.aws (gitignored, in the repository root) names the bucket:
+# .env.aws (gitignored, in $ICBFS_TEST_HOME: test/home.sh) names the bucket:
 #   ICBFS_TEST_S3_BUCKET=...   a versioned bucket the tests may write to
 #   ICBFS_TEST_S3_REGION=...   (default us-east-1)
 # Credentials come from the AWS CLI's (aws configure export-credentials),

@@ -32,7 +32,7 @@ package-test *version:
 test *args:
     test/minio/gotest.sh run go test {{args}} ./...
 
-# The Go tests without the code-generator check
+# The Go tests with -short: no erase tests, settle sweeps or 65 MiB mirror write
 test-short *args:
     test/minio/gotest.sh run go test -short {{args}} ./...
 
@@ -164,7 +164,7 @@ mount-helper-test ip="":
 xfstests *args:
     test/linux/run-xfstests.sh "" {{args}}
 
-# winfsp-tests on the Windows VM: icbfs-ci, icbfs-cs or cmemfs-ci
+# winfsp-tests on the Windows VM: icbfs-ci, icbfs-cs, cmemfs-ci or cmemfs-cs
 winfsp-tests target="icbfs-ci" *args:
     test/windows/run-winfsp-tests.sh {{target}} {{args}}
 
@@ -172,7 +172,7 @@ winfsp-tests target="icbfs-ci" *args:
 sync-test *args:
     test/windows/run-sync-test.sh {{args}}
 
-# What a Windows mount does with names Windows can't hold, on the Windows VM (prints a table; asserts nothing yet)
+# What a Windows mount does with names Windows can't hold, on the Windows VM (prints a table and checks each name; RESULT done only when all pass)
 names-test *args:
     test/windows/run-names-test.sh {{args}}
 

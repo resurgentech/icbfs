@@ -7,12 +7,13 @@
 #   test/azure/run-conformance.sh [go test flags]
 #   ICBFS_TEST_AZURE_AUTH=login test/azure/run-conformance.sh [go test flags]
 #
-# .env.azure (gitignored, in the repository root) names the subscription,
+# .env.azure (gitignored, in $ICBFS_TEST_HOME: test/home.sh) names the subscription,
 # resource group, account (blob versioning on) and container. By default
 # the store opens with the account key, fetched from the az CLI so nothing
 # secret is written down. With ICBFS_TEST_AZURE_AUTH=login it opens with
 # the az CLI's sign-in instead (the SDK's default credential chain), which
-# needs Storage Blob Data Contributor on the container and no key at all:
+# needs Storage Blob Data Owner on the account (the suite erases blob
+# versions, which Contributor cannot: test/azure/tofu/main.tf) and no key:
 # the run that proves the account's shared keys can be off. Each test
 # writes under a prefix of its own; the account's lifecycle policy should
 # expire what's left.
