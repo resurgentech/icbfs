@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# What the template icbfs-fuse-v2 holds: the guest the test/linux runs use
+# What the template icbfs-fuse-v3 holds: the guest the test/linux runs use
 # (icbfs-fuse-test, icbfs-fuse-test-2). Run on the build VM as `bot`
-# (README.md in this folder has the flow).
+# (README.md in this folder has the flow). Give the build VM 6 GiB: MinIO's
+# compile was OOM-killed at 2.
 #
-#   fuse.sh install     the packages, Go, Docker, timesyncd
+#   fuse.sh install     the packages, Go, Docker, timesyncd, and MinIO, stopped and off at boot
+#                       (test/minio/lib.sh starts it for a run with ICBFS_MINIO_VM=self)
 #   fuse.sh build       xfstests and cthon04 under /home/bot, as the runners build them
 #   fuse.sh clean       what no clone may share; then removes the folder it was sent in
 #   fuse.sh all         the three, in that order
@@ -38,6 +40,10 @@ do_install() {
   # bot took packer's groups when setup_bot.yml ran; docker came later.
   sudo usermod -aG docker bot
   enable_timesyncd
+  install_minio disable
+  # MinIO's sources and the modules its build fetched; Go itself stays.
+  go clean -modcache -cache
+  rm -rf "$HOME/minio-src"
 }
 
 do_build() {
@@ -62,6 +68,7 @@ do_versions() {
   echo "cthon04 $(git -C "$CTHON_DIR" rev-parse --short=7 HEAD)"
   ls -l "$XFSTESTS/ltp/fsstress" "$CTHON_DIR/basic/test1"
   echo "timesyncd $(systemctl is-enabled systemd-timesyncd)"
+  echo "minio ${MINIO_TAG}, minio.service $(systemctl is-enabled minio 2>/dev/null || true)"
 }
 
 case ${1:-} in

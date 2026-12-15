@@ -79,6 +79,7 @@ if [ -n "\$fwd" ]; then
   echo \$\$ >"$T/listener.\$\$.pid"
   exec python3 "$T/listener.py" "\$port"
 fi
+if [ -n "\${FAKE_SSH_FAIL:-}" ]; then case "\$*" in *"\$FAKE_SSH_FAIL"*) exit 1 ;; esac; fi
 case "\$*" in *"df -BG"*) printf ' Avail Used\n %s %s\n' "\${FAKE_DF_AVAIL:-150G}" "\${FAKE_DF_USED:-10G}" ;; esac
 exit 0
 EOF
@@ -95,7 +96,7 @@ reset() { rm -f "$FAKE_LOG" "$FAKE_MINIO_LOG" "$T/out" "$T/err" "$FAKE_STATE"/*;
 called() { grep -q -- "$1" "$FAKE_LOG"; }
 listeners_gone() { local p; for p in "$T"/listener.*.pid; do [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null && return 1; done; return 0; }
 run() {
-  env -u ICBFS_VM_HOST -u ICBFS_MINIO_VM -u ICBFS_MINIO_ENDPOINT -u ICBFS_MINIO_VM_ENDPOINT -u ICBFS_MINIO_BUCKET -u ICBFS_MINIO_DELETE_GUEST -u ICBFS_MINIO_CREATED -u ICBFS_VM_COMMENT \
+  env -u ICBFS_VM_HOST -u ICBFS_TEST_VM -u ICBFS_MINIO_VM -u ICBFS_MINIO_ENDPOINT -u ICBFS_MINIO_VM_ENDPOINT -u ICBFS_MINIO_BUCKET -u ICBFS_MINIO_DELETE_GUEST -u ICBFS_MINIO_CREATED -u ICBFS_VM_COMMENT \
     "${ENVS[@]}" timeout -k 5 60 bash -c "source '$HERE/lib.sh' && $*" >"$T/out" 2>"$T/err"
   rc=$?
 }
@@ -135,6 +136,32 @@ if ! called "^docker" && ! called "^virsh" && ! grep -q -E '^[^#]*\bdocker\b' "$
   ! grep -q virbr0 "$HERE/lib.sh"; then
   pass "no docker and no virbr0 in test/minio"
 else fail "docker"; fi
+
+if [ "$(grep "^ssh " "$FAKE_LOG" | grep "bot@icbfs-minio.veritech02.vmtool" | grep -c "systemctl start minio")" = 2 ]; then
+  pass "each minio_up starts minio.service on the MinIO guest"
+else fail "service start"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02 ICBFS_MINIO_VM=self ICBFS_TEST_VM=icbfs-fuse-test-a1)
+run 'minio_up && echo "V=$ICBFS_MINIO_VM_ENDPOINT" && echo "G=$ICBFS_MINIO_VM" && minio_down'
+if [ $rc = 0 ] && grep -q "^G=veritech02/icbfs-fuse-test-a1$" "$T/out" &&
+  grep "^ssh " "$FAKE_LOG" | grep -- "-N" | grep -q "bot@icbfs-fuse-test-a1.veritech02.vmtool" &&
+  grep "^ssh " "$FAKE_LOG" | grep "bot@icbfs-fuse-test-a1.veritech02.vmtool" | grep -q "systemctl start minio" &&
+  ! grep -q "icbfs-minio" "$FAKE_LOG" && ! called "vmtool .*delete"; then
+  pass "ICBFS_MINIO_VM=self: MinIO on the test guest (ICBFS_TEST_VM), started there; no MinIO guest, nothing deleted"
+else fail "self: rc=$rc $(cat "$T/out" "$T/err")"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech04 ICBFS_MINIO_VM=self)
+run 'minio_up && echo "G=$ICBFS_MINIO_VM" && minio_down'
+if [ $rc = 0 ] && grep -q "^G=veritech04/icbfs-fuse-test$" "$T/out"; then
+  pass "ICBFS_MINIO_VM=self with no ICBFS_TEST_VM is icbfs-fuse-test on ICBFS_VM_HOST"
+else fail "self default: rc=$rc $(cat "$T/out" "$T/err")"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02 ICBFS_MINIO_VM=self FAKE_SSH_FAIL="systemctl start minio")
+run 'minio_up; echo "rc=$?"; minio_down'
+if grep -q "^rc=1$" "$T/out" && grep -q "could not start minio.service on veritech02/icbfs-fuse-test" "$T/err" &&
+  ! grep "^ssh " "$FAKE_LOG" | grep -q -- "-N"; then
+  pass "a guest without minio.service fails minio_up, saying so, before any forward"
+else fail "no service: $(cat "$T/out" "$T/err")"; fi
 
 reset; ENVS=(ICBFS_MINIO_VM=veritech03/icbfs-minio FAKE_VMTOOL_STATE=missing)
 run 'minio_up && minio_down'

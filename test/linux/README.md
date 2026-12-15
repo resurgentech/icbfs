@@ -32,7 +32,7 @@ guest and start a shut-off one:
 
 | guest | store image | memory GiB | vCPUs |
 |---|---|---|---|
-| `icbfs-fuse-test`, `icbfs-fuse-test-*` | `icbfs-fuse-v2` | 4 | 2 |
+| `icbfs-fuse-test`, `icbfs-fuse-test-*` | `icbfs-fuse-v3` | 6 | 2 |
 | `icbfs-multi-*` (test/multi) | `icbfs-multi-v2` | 1 | 1 |
 | `icbfs-minio` (test/minio) | `icbfs-minio-v2` | 2 | 1 |
 
@@ -42,8 +42,9 @@ with `vmtool create <host>/<name> <image> --playbook rotate_bot.yml
 create waits for the guest's address and SSH, gives it a `bot` key of
 its own with `rotate_bot.yml`, and reboots it. The MinIO guests
 (`icbfs-minio`, `icbfs-minio-*`, so a per-run `icbfs-minio-multi-<hex>`
-too) get `--disk-size 160` (GiB); the fuse and multi guests get no
-`--disk-size` and are made at their template's size. No
+too) get `--disk-size 160` (GiB), the fuse guests `--disk-size 80`, room
+for a MinIO of their own (`ICBFS_MINIO_VM=self`, test/minio/lib.sh); the
+multi guests get no `--disk-size` and are made at their template's size. No
 `--firmware`, so the images boot under vmtool's default (EFI;
 `ICBFS_VM_LINUX_FIRMWARE` names another). `ICBFS_VM_POOL` defaults to
 `nvme-thin`. The images are the `-v2` templates in the store, built as

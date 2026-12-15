@@ -429,16 +429,15 @@ else fail "icbfs-winfsp-test-memfs create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test-2 FAKE_VMTOOL_MISSING=icbfs-fuse-test-2 ICBFS_VM_POOL=other-thin)
 script test/linux/wait-for-ssh.sh 60
-if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v2 --pool other-thin --memory 4 --vcpus 2 --playbook rotate_bot.yml$" &&
-  ! called "create .*--disk-size" &&
+if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v3 --pool other-thin --memory 6 --vcpus 2 --disk-size 80 --playbook rotate_bot.yml$" &&
   ! called "create .*--no-wait" && ! called "create .*--comment" && ! called "create .*--ssh-" && ! called "create .*--creds" &&
   grep "^ssh " "$FAKE_LOG" | grep -q "bot@icbfs-fuse-test-2.veritech02.vmtool"; then
-  pass "a missing remote fuse guest is a clone of icbfs-fuse-v2 (4 GiB, 2 vCPUs, ICBFS_VM_POOL) with --playbook rotate_bot.yml and no --no-wait, and SSH is waited for as bot at its .vmtool name"
+  pass "a missing remote fuse guest is a clone of icbfs-fuse-v3 (6 GiB, 2 vCPUs, an 80 GiB root for a MinIO on it, ICBFS_VM_POOL) with --playbook rotate_bot.yml and no --no-wait, and SSH is waited for as bot at its .vmtool name"
 else fail "remote linux create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test-2 FAKE_VMTOOL_MISSING=icbfs-fuse-test-2 "ICBFS_VM_COMMENT=T192 claim 7")
 script test/linux/wait-for-ssh.sh 60
-if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v2 --pool nvme-thin --memory 4 --vcpus 2 --playbook rotate_bot.yml --comment T192 claim 7$"; then
+if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v3 --pool nvme-thin --memory 6 --vcpus 2 --disk-size 80 --playbook rotate_bot.yml --comment T192 claim 7$"; then
   pass "ICBFS_VM_COMMENT is passed to vmtool create as --comment"
 else fail "create comment: rc=$rc $(cat "$T/err")"; fi
 

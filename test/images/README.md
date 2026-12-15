@@ -71,16 +71,20 @@ contents follow the cloud-init lists the local guests use, with `bot` in place
 of `ubuntu`; none has a `ubuntu` user, a workstation key or `packer`.
 
 The scripts create an `icbfs-minio` or `icbfs-minio-*` guest with
-`--disk-size 160` (GiB), whatever the template's size; the fuse and multi guests
-are made at their template's size. A guest that already exists is not resized:
+`--disk-size 160` (GiB) and a fuse guest with `--disk-size 80`, whatever the
+template's size; the multi guests are made at their template's size. A guest that already exists is not resized:
 for an older one, run `vmtool resize-disk <host>/<vm> 160`.
 
-### icbfs-fuse-v2
+### icbfs-fuse-v3
 
 The guest of the `test/linux` runs (`icbfs-fuse-test`, `icbfs-fuse-test-2`).
 Built by `fuse.sh` (`install`, `build`, `clean`, `all`, `versions`) on a build
-VM of `--disk-size 30 --memory 4` (the base's 10 GB is too small for Go, Docker,
-xfstests and their build). It holds `test/linux/cloud-init.yaml`'s packages,
+VM of `--disk-size 30 --memory 6` (the base's 10 GB is too small for Go, Docker,
+xfstests and their build; MinIO's compile was OOM-killed at 2 GiB). Since v3 it
+also holds MinIO, built as for `icbfs-minio-v2` (`install_minio` in `lib.sh`),
+with `minio.service` installed but stopped and off at boot: `test/minio/lib.sh`
+starts it when a run sets `ICBFS_MINIO_VM=self`. MinIO's sources and the
+modules its build fetched are removed again. It holds `test/linux/cloud-init.yaml`'s packages,
 Go 1.27.0 in `/usr/local/go` (with `go` and `gofmt` in `/usr/local/bin`), Docker
 enabled with `bot` in its group, `systemd-timesyncd` enabled, and, as `bot`
 under `/home/bot` where the runners look, xfstests at the revision

@@ -237,11 +237,13 @@ vm_target_ssh_opts() {
 # empty, because read -r splits on whitespace and a blank field in the middle
 # would shift the rest; "-" keeps every field present. The MinIO guests
 # (icbfs-minio, icbfs-minio-*, so a per-run icbfs-minio-multi-<hex> too) get
-# 160; the others are created at their template's size.
+# 160; the fuse guests 80, with 6 GiB, room for a MinIO of their own
+# (ICBFS_MINIO_VM=self, test/minio/lib.sh); the others are created at their
+# template's size.
 vm_image_for() {
   local fw="${ICBFS_VM_LINUX_FIRMWARE:-}"
   case "$1" in
-  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-v2 4 2 - $fw" ;;
+  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-v3 6 2 80 $fw" ;;
   icbfs-multi-*) echo "icbfs-multi-v2 1 1 - $fw" ;;
   icbfs-minio | icbfs-minio-*) echo "icbfs-minio-v2 2 1 160 $fw" ;;
   icbfs-win11-test | icbfs-win11-test-*) echo "icbfs-win11-v2 8 4 - bios" ;;

@@ -54,6 +54,56 @@ enable_timesyncd() {
   sudo systemctl enable --now systemd-timesyncd
 }
 
+# MinIO, the throwaway S3 server of test/minio: built from its last release tag
+# (dl.min.io no longer publishes binaries), installed as minio.service.
+MINIO_TAG=RELEASE.2025-10-15T17-29-55Z
+# The test keys test/minio/lib.sh defaults to (test-only).
+MINIO_ACCESS_KEY=minioadmin
+MINIO_SECRET_KEY=minioadmin
+
+# install_minio enable|disable: /usr/local/bin/minio (built in ~/minio-src
+# with Go, which it installs), minio-user, /var/lib/minio and minio.service.
+# enable starts it now and at every boot (icbfs-minio-v2); disable leaves it
+# stopped, for test/minio/lib.sh to start when a run puts its MinIO on that
+# guest (icbfs-fuse-v3). The caller removes ~/minio-src.
+install_minio() {
+  local mode=$1 src="$HOME/minio-src"
+  [[ $mode == enable || $mode == disable ]] || die "install_minio enable|disable"
+  if [[ ! -x /usr/local/bin/minio ]]; then
+    install_go
+    rm -rf "$src"
+    git clone -q --depth 1 --branch "$MINIO_TAG" https://github.com/minio/minio.git "$src"
+    (cd "$src" && CGO_ENABLED=0 go build -trimpath -o minio .)
+    sudo install -m 0755 "$src/minio" /usr/local/bin/minio
+  fi
+  id minio-user >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin minio-user
+  sudo install -d -o minio-user -g minio-user /var/lib/minio
+  sudo tee /etc/systemd/system/minio.service >/dev/null <<UNIT
+[Unit]
+Description=MinIO (icbfs tests, ${MINIO_TAG})
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=minio-user
+Group=minio-user
+Environment=MINIO_ROOT_USER=${MINIO_ACCESS_KEY}
+Environment=MINIO_ROOT_PASSWORD=${MINIO_SECRET_KEY}
+ExecStart=/usr/local/bin/minio server /var/lib/minio --address 0.0.0.0:9000 --console-address :9001
+Restart=always
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  sudo systemctl daemon-reload
+  if [[ $mode == enable ]]; then
+    sudo systemctl enable --now minio
+  else
+    sudo systemctl disable --now minio 2>/dev/null || true
+  fi
+}
+
 # clean_home: what no clone may share, then the checks that it is gone.
 clean_home() {
   rm -rf "$HOME/.docker" "$HOME/.gitconfig" "$HOME/.config/git" "$HOME/.git-credentials" \

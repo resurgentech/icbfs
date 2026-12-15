@@ -481,9 +481,10 @@ The VMs are guests on a lab host, described in
   `wait-for-ssh.sh` first. A guest is made as a thin clone in
   `${ICBFS_VM_POOL:-nvme-thin}`, with no `--disk-size` except for the MinIO
   guest (`icbfs-minio`, `icbfs-minio-*`), which is made with
-  `--disk-size 160` (GiB). A guest that already exists is never resized;
+  `--disk-size 160` (GiB), and the fuse guests, made with `--disk-size 80`
+  and 6 GiB for a MinIO of their own (`ICBFS_MINIO_VM=self`). A guest that already exists is never resized;
   for an older MinIO guest run `vmtool resize-disk <host>/<vm> 160`. The Linux images
-  are the `-v2` templates `icbfs-fuse-v2`, `icbfs-multi-v2` and
+  are the templates `icbfs-fuse-v3`, `icbfs-multi-v2` and
   `icbfs-minio-v2` (vmtool's default firmware), created with
   `--playbook rotate_bot.yml` and no `--no-wait`, so each clone has a
   `bot` key of its own; the fourth, `icbfs-ci-v2`, is the gate template
@@ -521,8 +522,11 @@ the run, and each run sets its clock to this machine's. A run has two
 endpoints: `ICBFS_MINIO_ENDPOINT` is this machine's end of an `ssh -N -L`
 forward through the vmtool tunnel to the guest's `127.0.0.1:9000`, and
 `ICBFS_MINIO_VM_ENDPOINT` is the guest's own address (`http://<ip>:9000`),
-which the test guests on the same host use. The Go tests do not use it
-(above). For a bucket to use by hand:
+which the test guests on the same host use. `ICBFS_MINIO_VM=self` puts
+the MinIO on the run's own test guest instead (`ICBFS_TEST_VM`, else
+`icbfs-fuse-test`; `icbfs-fuse-v3` holds a stopped MinIO, started for
+the run), so a Linux run needs one guest, and several runs on separate
+guests share nothing. The Go tests do not use it (above). For a bucket to use by hand:
 
 ```
 eval "$(test/minio/up.sh)"     # prints ICBFS_MINIO_ENDPOINT, _VM_ENDPOINT, _BUCKET, _ACCESS_KEY, _SECRET_KEY
