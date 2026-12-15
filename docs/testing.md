@@ -186,12 +186,18 @@ run. The script stops `check` after `XFSTESTS_TIMEOUT` (default `8h`);
 
 **An optional run, and its time.** xfstests is not one of the routine VM
 suites (`just vm-tests` leaves it out): it is run when a change calls for
-it, with its time planned for. The quick group has not finished within 8
-hours since October: against an object store, plan for a day or more,
-with `XFSTESTS_TIMEOUT` raised. Most of the time goes on a few tests
-(2026-12-12 to 13): generic/007 about 4.3 hours (15,459 s), generic/013
-1.8 hours, generic/008 1 hour, generic/011 and generic/006 about 12
-minutes each. A run of a named few takes minutes: `just xfstests
+it, with its time planned for. At upstream's sizes most of the time goes
+on three tests (2026-12-12 to 13): generic/007 about 4.3 hours (15,459 s),
+generic/013 1.8 hours, generic/008 1 hour; generic/011 and generic/006 take
+about 12 minutes each. The runner therefore shortens those three on the VM
+(`test/linux/xfstests-shorten.sh`): generic/007 at 10,000 nametest
+iterations, its expected output made again by the same nametest on the
+VM's own disk; generic/013 at fsstress count 200; generic/008 at block size
+4096 only. They check the same things fewer times, in about an hour
+together. Upstream's sizes: `XFSTESTS_007_ITERATIONS=100000
+XFSTESTS_013_COUNT=1000 XFSTESTS_008_SIZES="1024 2048 4096 65536"`. The
+whole quick group has not been timed in one run since; `XFSTESTS_TIMEOUT`
+(default 8h) bounds it. A run of a named few takes minutes: `just xfstests
 generic/001 generic/184 generic/633` ran its three tests in under two
 minutes (2026-12-13; generic/001 107 s).
 

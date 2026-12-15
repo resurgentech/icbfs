@@ -529,5 +529,19 @@ if called "^if \[ -f $PROFILE \]" && grep -qxF -- "  rule='$RULE'" "$FAKE_LOG" &
   pass "run-xfstests.sh's guest setup writes the fusermount3 rule and the dac_override and setuid deny lines once each and reloads the profile, only if the profile exists; the mounts keep dev,suid"
 else fail "xfstests apparmor setup: rc=$rc $(cat "$T/err")"; fi
 
+SHORTEN=' bash /home/bot/icbfs-test/test/linux/xfstests-shorten.sh /home/bot/xfstests-dev'
+LINE=$(grep -n "^XFSTESTS_007_ITERATIONS='' XFSTESTS_013_COUNT='' XFSTESTS_008_SIZES=''$SHORTEN$" "$FAKE_LOG" | head -1 | cut -d: -f1)
+if [ -n "$LINE" ] && [ "$LINE" -lt "$(grep -n 'local.config' "$FAKE_LOG" | head -1 | cut -d: -f1)" ]; then
+  pass "run-xfstests.sh shortens the slow tests on the VM before the check, with the script's defaults when nothing is set"
+else fail "xfstests shorten: rc=$rc $(cat "$T/err")"; fi
+
+reset; ENVS=(ICBFS_VM_HOST=veritech02 ICBFS_MINIO_VM_ENDPOINT=http://127.0.0.1:1 ICBFS_MINIO_ENDPOINT=http://127.0.0.1:1
+  ICBFS_MINIO_BUCKET=b ICBFS_MINIO_ACCESS_KEY=k ICBFS_MINIO_SECRET_KEY=k
+  XFSTESTS_007_ITERATIONS=100000 XFSTESTS_013_COUNT=1000 "XFSTESTS_008_SIZES=1024 2048 4096 65536")
+script test/linux/run-xfstests.sh 192.168.122.10 generic/001
+if called "^XFSTESTS_007_ITERATIONS='100000' XFSTESTS_013_COUNT='1000' XFSTESTS_008_SIZES='1024 2048 4096 65536'$SHORTEN$"; then
+  pass "run-xfstests.sh passes the XFSTESTS_* settings to the VM"
+else fail "xfstests shorten settings: rc=$rc $(cat "$T/err")"; fi
+
 echo
 if [ "$fails" = 0 ]; then echo "target_test: all passed"; else echo "target_test: $fails failed"; exit 1; fi

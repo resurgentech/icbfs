@@ -13,6 +13,11 @@
 # XFSTESTS_FROM=generic/426 runs only the tests the check arguments pick
 # from that one on, to carry on a run that stopped; XFSTESTS_TIMEOUT
 # (default 8h) bounds the whole check.
+#
+# generic/007, 013 and 008 run shortened (xfstests-shorten.sh): 10000
+# nametest iterations, fsstress count 200, block size 4096 only. Upstream's
+# sizes: XFSTESTS_007_ITERATIONS=100000 XFSTESTS_013_COUNT=1000
+# XFSTESTS_008_SIZES="1024 2048 4096 65536".
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -63,6 +68,8 @@ fi
 # it already maps fuse.glusterfs and fuse.ceph-fuse.
 grep -q fuse.icbfs $XFSTESTS/common/rc || sed -i \"s|-e 's/fuse.ceph-fuse/ceph-fuse/'|-e 's/fuse.ceph-fuse/ceph-fuse/' -e 's/fuse.icbfs/fuse/'|\" $XFSTESTS/common/rc
 grep -q fuse.icbfs $XFSTESTS/common/rc
+# The three longest quick tests, shortened, from the pinned files each run.
+XFSTESTS_007_ITERATIONS='${XFSTESTS_007_ITERATIONS:-}' XFSTESTS_013_COUNT='${XFSTESTS_013_COUNT:-}' XFSTESTS_008_SIZES='${XFSTESTS_008_SIZES:-}' bash $VM_SRC/test/linux/xfstests-shorten.sh $XFSTESTS
 id fsgqa >/dev/null 2>&1 || sudo useradd -m fsgqa
 id 123456-fsgqa >/dev/null 2>&1 || sudo useradd 123456-fsgqa
 id fsgqa2 >/dev/null 2>&1 || sudo useradd fsgqa2
