@@ -1556,8 +1556,14 @@ func (f *Filesystem) Mkdir(ctx context.Context, dirKey, name string, mode, uid, 
 	if err != nil {
 		return "", Attr{}, err
 	}
+	// ctime is now; mtime is a declared time (changeTime), else that same
+	// instant: two clock reads would put ctime before mtime (generic/423).
 	now := time.Now()
-	attr := Attr{Mode: mode, Uid: uid, Gid: gid, Nlink: 1, Mtime: changeTime(ctx), Ctime: now}
+	mtime := now
+	if t, ok := objstore.DeclaredTime(ctx); ok {
+		mtime = t
+	}
+	attr := Attr{Mode: mode, Uid: uid, Gid: gid, Nlink: 1, Mtime: mtime, Ctime: now}
 	if err := f.inheritACLs(ctx, dirKey, &attr, true); err != nil {
 		return "", Attr{}, err
 	}
