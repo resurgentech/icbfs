@@ -243,7 +243,7 @@ vm_target_ssh_opts() {
 vm_image_for() {
   local fw="${ICBFS_VM_LINUX_FIRMWARE:-}"
   case "$1" in
-  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-v3 6 2 80 $fw" ;;
+  icbfs-fuse-test | icbfs-fuse-test-*) echo "icbfs-fuse-v4 6 2 80 $fw" ;;
   icbfs-multi-*) echo "icbfs-multi-v2 1 1 - $fw" ;;
   icbfs-minio | icbfs-minio-*) echo "icbfs-minio-v2 2 1 160 $fw" ;;
   icbfs-win11-test | icbfs-win11-test-*) echo "icbfs-win11-v2 8 4 - bios" ;;

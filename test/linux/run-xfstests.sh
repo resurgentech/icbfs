@@ -5,10 +5,13 @@
 #
 #   test/linux/run-xfstests.sh <vm-ip or ""> [check arguments]   (default: -g quick; "": the VM's own address, lib.sh)
 #
-# The first run installs xfstests' build dependencies and builds xfstests
-# (pinned to XFSTESTS_REV) on the VM. Results are copied to
-# work/xfstests-<time>/; failures not listed in xfstests-known.txt fail the
-# run.
+# xfstests runs in a container on the VM (xfstests/Dockerfile: Ubuntu 24.04,
+# GNU coreutils, xfstests pinned to XFSTESTS_REV), privileged, on the host
+# network, against the VM's own kernel; xfstests-in-container.sh is its
+# entry. The image is built on the VM when missing (the fuse template has
+# it). Results, with each mount's daemon log (results/daemon/), are copied
+# to work/xfstests-<time>/; failures not listed in xfstests-known.txt fail
+# the run.
 #
 # XFSTESTS_FROM=generic/426 runs only the tests the check arguments pick
 # from that one on, to carry on a run that stopped; XFSTESTS_TIMEOUT
@@ -33,7 +36,6 @@ CHECK_ARGS=("$@")
 [ ${#CHECK_ARGS[@]} -gt 0 ] || CHECK_ARGS=(-g quick)
 
 XFSTESTS_REV=22348afe338c0f6d540c0d7ef0db749eaa51b218 # master, 2026-09-20
-XFSTESTS="$VM_HOME/xfstests-dev"
 STAMP=$(date +%Y%m%d%H%M%S)
 TEST_FS="xfs-test-$STAMP"
 SCRATCH_FS="xfs-scratch-$STAMP"
@@ -42,6 +44,25 @@ SCRATCH_MNT=/mnt/xfs-scratch
 OUT="$WORK_DIR/xfstests-$STAMP"
 vm() { ssh_vm "$IP" "$@"; }
 
+# xfstests_image_tag <Dockerfile> <rev>: the image's tag, from both, so a
+# change to either makes a new image. test/images/fuse.sh computes the same.
+xfstests_image_tag() { { echo "$2"; cat "$1"; } | sha256sum | cut -c1-12; }
+IMAGE="icbfs-xfstests:$(xfstests_image_tag "$HERE/xfstests/Dockerfile" "$XFSTESTS_REV")"
+# The VM's folder for the container's results and /tmp (the daemon logs).
+RUN_DIR="$VM_HOME/xfstests-run"
+CONTAINER="xfstests-$STAMP"
+# in_container [--list] [check arguments]: xfstests-in-container.sh in the
+# image, its output on stdout.
+in_container() {
+  vm "sudo docker run --rm --name $CONTAINER --privileged --network host --device /dev/fuse \
+  -v $VM_SRC:/icbfs:ro -v /etc/icbfs.env:/etc/icbfs.env:ro \
+  -v $RUN_DIR/results:/xfstests/results -v $RUN_DIR/tmp:/tmp \
+  -e TEST_FS=$TEST_FS -e SCRATCH_FS=$SCRATCH_FS -e TEST_DIR=$TEST_DIR -e SCRATCH_MNT=$SCRATCH_MNT \
+  -e XFSTESTS_TIMEOUT=${XFSTESTS_TIMEOUT:-8h} \
+  -e XFSTESTS_007_ITERATIONS='${XFSTESTS_007_ITERATIONS:-}' -e XFSTESTS_013_COUNT='${XFSTESTS_013_COUNT:-}' -e XFSTESTS_008_SIZES='${XFSTESTS_008_SIZES:-}' \
+  $IMAGE bash /icbfs/test/linux/xfstests-in-container.sh $*"
+}
+
 deploy_icbfs "$IP"
 # Each filesystem is smaller than its max file size, as on a disk: tests
 # that fill it, or allocate past what's free (generic/103, generic/213),
@@ -49,36 +70,15 @@ deploy_icbfs "$IP"
 create_fs "$TEST_FS" -size $((4 << 30)) -max-file-size $((8 << 30))
 create_fs "$SCRATCH_FS" -size $((4 << 30)) -max-file-size $((8 << 30))
 
-echo "Preparing xfstests on the VM..." >&2
+echo "Preparing xfstests on the VM ($IMAGE)..." >&2
 vm "set -e
-if [ ! -f ~/.xfstests-deps ]; then
-  sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq acl attr automake bc dbench dump e2fsprogs fio gawk \
-    gcc git indent libacl1-dev libaio-dev libcap-dev libgdbm-dev libtool libtool-bin liburing-dev libuuid1 make \
-    psmisc python3 quota sed uuid-dev uuid-runtime xfsprogs xfslibs-dev sqlite3 libgdbm-compat-dev >/dev/null
-  touch ~/.xfstests-deps
-fi
-if [ \"\$(git -C $XFSTESTS rev-parse HEAD 2>/dev/null)\" != $XFSTESTS_REV ] || [ ! -x $XFSTESTS/ltp/fsx ]; then
-  rm -rf $XFSTESTS
-  git clone -q https://git.kernel.org/pub/scm/fs/xfs/xfstests-dev.git $XFSTESTS
-  git -C $XFSTESTS checkout -q $XFSTESTS_REV
-  make -C $XFSTESTS -j\$(nproc) >/dev/null
-fi
-# xfstests compares a mount's type with FSTYP; map fuse.icbfs to fuse, as
-# it already maps fuse.glusterfs and fuse.ceph-fuse.
-grep -q fuse.icbfs $XFSTESTS/common/rc || sed -i \"s|-e 's/fuse.ceph-fuse/ceph-fuse/'|-e 's/fuse.ceph-fuse/ceph-fuse/' -e 's/fuse.icbfs/fuse/'|\" $XFSTESTS/common/rc
-grep -q fuse.icbfs $XFSTESTS/common/rc
-# The three longest quick tests, shortened, from the pinned files each run.
-XFSTESTS_007_ITERATIONS='${XFSTESTS_007_ITERATIONS:-}' XFSTESTS_013_COUNT='${XFSTESTS_013_COUNT:-}' XFSTESTS_008_SIZES='${XFSTESTS_008_SIZES:-}' bash $VM_SRC/test/linux/xfstests-shorten.sh $XFSTESTS
-id fsgqa >/dev/null 2>&1 || sudo useradd -m fsgqa
-id 123456-fsgqa >/dev/null 2>&1 || sudo useradd 123456-fsgqa
-id fsgqa2 >/dev/null 2>&1 || sudo useradd fsgqa2
-getent group fsgqa >/dev/null || sudo groupadd fsgqa
-sudo ln -sf $VM_SRC/icbfs /sbin/mount.fuse.icbfs
+sudo docker image inspect $IMAGE >/dev/null 2>&1 ||
+  sudo docker build -q -t $IMAGE --build-arg XFSTESTS_REV=$XFSTESTS_REV $VM_SRC/test/linux/xfstests >/dev/null
+# A static icbfs for the container, whose glibc is older than the VM's.
+cd $VM_SRC && CGO_ENABLED=0 go build -o icbfs-static ./cmd/icbfs
 printf 'ICBFS_ENDPOINT=%s\nICBFS_BUCKET=%s\nICBFS_ACCESS_KEY=%s\nICBFS_SECRET_KEY=%s\n' \
   $ICBFS_MINIO_VM_ENDPOINT $ICBFS_MINIO_BUCKET $ICBFS_MINIO_ACCESS_KEY $ICBFS_MINIO_SECRET_KEY | sudo tee /etc/icbfs.env >/dev/null
 sudo chmod 600 /etc/icbfs.env
-sudo mkdir -p $TEST_DIR $SCRATCH_MNT
 # Ubuntu 26.04's fusermount3 AppArmor profile lets an unprivileged mount
 # under /mnt only with nosuid,nodev. The mounts below run as root with
 # dev,suid (generic/184, 434 and 633 pass only with them), so fusermount3
@@ -99,29 +99,18 @@ if [ -f /etc/apparmor.d/fusermount3 ]; then
   done
   sudo apparmor_parser -r /etc/apparmor.d/fusermount3
 fi
-# dev,suid: the tests use device nodes and setuid binaries, and the VM
-# and its MinIO are throwaway, so icbfs's safe defaults needn't apply.
-cat > $XFSTESTS/local.config <<EOF
-export FSTYP=fuse
-export FUSE_SUBTYP=.icbfs
-export TEST_DEV=$TEST_FS
-export TEST_DIR=$TEST_DIR
-export SCRATCH_DEV=$SCRATCH_FS
-export SCRATCH_MNT=$SCRATCH_MNT
-export TEST_FS_MOUNT_OPTS='-o allow_other,dev,suid'
-export MOUNT_OPTIONS='-o allow_other,dev,suid'
-EOF
-sudo rm -rf $XFSTESTS/results"
+sudo rm -rf $RUN_DIR
+mkdir -p $RUN_DIR/results $RUN_DIR/tmp"
 
 # shellcheck disable=SC2317 # run by the trap
 cleanup() {
-  vm "sudo umount $TEST_DIR $SCRATCH_MNT 2>/dev/null; sudo rm -f /etc/icbfs.env" >/dev/null 2>&1 || true
+  vm "sudo docker rm -f $CONTAINER >/dev/null 2>&1; sudo rm -f /etc/icbfs.env" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 if [ -n "${XFSTESTS_FROM:-}" ]; then
   # ./check -n lists what it would run, without running it.
-  listed=$(vm "cd $XFSTESTS && sudo ./check -n ${CHECK_ARGS[*]}" 2>/dev/null)
+  listed=$(in_container --list "${CHECK_ARGS[*]}" 2>/dev/null)
   CHECK_ARGS=()
   for t in $(echo "$listed" | awk '/^[a-z]+\/[0-9]+/ {print $1}' | sort -uV); do
     if [ "${t%%/*}" != "${XFSTESTS_FROM%%/*}" ] || [ $((10#${t#*/})) -ge $((10#${XFSTESTS_FROM#*/})) ]; then
@@ -134,10 +123,11 @@ fi
 
 echo "Running ./check ${CHECK_ARGS[*]:0:8} ... (this takes a while against an object store)..." >&2
 status=0
-vm "cd $XFSTESTS && sudo timeout ${XFSTESTS_TIMEOUT:-8h} ./check ${CHECK_ARGS[*]}" >"$WORK_DIR/xfstests-$STAMP.log" 2>&1 || status=$?
+in_container "${CHECK_ARGS[*]}" >"$WORK_DIR/xfstests-$STAMP.log" 2>&1 || status=$?
 
 mkdir -p "$OUT"
-vm "sudo tar -C $XFSTESTS -czf /tmp/xfstests-results.tgz results" >/dev/null 2>&1 &&
+vm "sudo mkdir -p $RUN_DIR/results/daemon && { sudo sh -c 'cp $RUN_DIR/tmp/icbfs-mount-*.log $RUN_DIR/results/daemon/' 2>/dev/null || true; } &&
+  sudo tar -C $RUN_DIR -czf /tmp/xfstests-results.tgz results" >/dev/null 2>&1 &&
   scp_from_vm "$IP" /tmp/xfstests-results.tgz "$OUT/results.tgz" >/dev/null 2>&1 &&
   tar -xzf "$OUT/results.tgz" -C "$OUT"
 mv "$WORK_DIR/xfstests-$STAMP.log" "$OUT/check.log"

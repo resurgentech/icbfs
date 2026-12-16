@@ -179,7 +179,15 @@ scratch filesystem on a throwaway MinIO, mounted `-o allow_other,dev,suid`
 test/linux/run-xfstests.sh <vm-ip> [check arguments]   (default: -g quick)
 ```
 
-The first run builds xfstests (pinned to a commit) on the VM. Failures
+xfstests runs in a container on the VM (`test/linux/xfstests/Dockerfile`:
+Ubuntu 24.04 with xfstests pinned to a commit), privileged and on the
+VM's network, against the VM's own kernel. The container is there for
+its GNU coreutils: Ubuntu 26.04's are the Rust ones (`rust-coreutils`),
+whose messages xfstests' expected output does not match (generic/193,
+294, 452, 597 and 634 failed on them alone, 2026-12-15); the container
+refuses to run with any other `ls`. The fuse template has the image;
+on an older guest the first run builds it. Each mount's daemon log comes
+back with the results (`results/daemon/`). Failures
 not listed, with a reason, in `test/linux/xfstests-known.txt` fail the
 run. The script stops `check` after `XFSTESTS_TIMEOUT` (default `8h`);
 `XFSTESTS_FROM=generic/426` carries on a stopped run from that test.
@@ -484,7 +492,7 @@ The VMs are guests on a lab host, described in
   `--disk-size 160` (GiB), and the fuse guests, made with `--disk-size 80`
   and 6 GiB for a MinIO of their own (`ICBFS_MINIO_VM=self`). A guest that already exists is never resized;
   for an older MinIO guest run `vmtool resize-disk <host>/<vm> 160`. The Linux images
-  are the templates `icbfs-fuse-v3`, `icbfs-multi-v2` and
+  are the templates `icbfs-fuse-v4`, `icbfs-multi-v2` and
   `icbfs-minio-v2` (vmtool's default firmware), created with
   `--playbook rotate_bot.yml` and no `--no-wait`, so each clone has a
   `bot` key of its own; the fourth, `icbfs-ci-v2`, is the gate template
@@ -524,7 +532,7 @@ forward through the vmtool tunnel to the guest's `127.0.0.1:9000`, and
 `ICBFS_MINIO_VM_ENDPOINT` is the guest's own address (`http://<ip>:9000`),
 which the test guests on the same host use. `ICBFS_MINIO_VM=self` puts
 the MinIO on the run's own test guest instead (`ICBFS_TEST_VM`, else
-`icbfs-fuse-test`; `icbfs-fuse-v3` holds a stopped MinIO, started for
+`icbfs-fuse-test`; `icbfs-fuse-v4` holds a stopped MinIO, started for
 the run), so a Linux run needs one guest, and several runs on separate
 guests share nothing. The Go tests do not use it (above). For a bucket to use by hand:
 

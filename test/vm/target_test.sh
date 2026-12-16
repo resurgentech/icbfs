@@ -429,15 +429,15 @@ else fail "icbfs-winfsp-test-memfs create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test-2 FAKE_VMTOOL_MISSING=icbfs-fuse-test-2 ICBFS_VM_POOL=other-thin)
 script test/linux/wait-for-ssh.sh 60
-if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v3 --pool other-thin --memory 6 --vcpus 2 --disk-size 80 --playbook rotate_bot.yml$" &&
+if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v4 --pool other-thin --memory 6 --vcpus 2 --disk-size 80 --playbook rotate_bot.yml$" &&
   ! called "create .*--no-wait" && ! called "create .*--comment" && ! called "create .*--ssh-" && ! called "create .*--creds" &&
   grep "^ssh " "$FAKE_LOG" | grep -q "bot@icbfs-fuse-test-2.veritech02.vmtool"; then
-  pass "a missing remote fuse guest is a clone of icbfs-fuse-v3 (6 GiB, 2 vCPUs, an 80 GiB root for a MinIO on it, ICBFS_VM_POOL) with --playbook rotate_bot.yml and no --no-wait, and SSH is waited for as bot at its .vmtool name"
+  pass "a missing remote fuse guest is a clone of icbfs-fuse-v4 (6 GiB, 2 vCPUs, an 80 GiB root for a MinIO on it, ICBFS_VM_POOL) with --playbook rotate_bot.yml and no --no-wait, and SSH is waited for as bot at its .vmtool name"
 else fail "remote linux create: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_TEST_VM=veritech02/icbfs-fuse-test-2 FAKE_VMTOOL_MISSING=icbfs-fuse-test-2 "ICBFS_VM_COMMENT=T192 claim 7")
 script test/linux/wait-for-ssh.sh 60
-if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v3 --pool nvme-thin --memory 6 --vcpus 2 --disk-size 80 --playbook rotate_bot.yml --comment T192 claim 7$"; then
+if [ $rc = 0 ] && called "^vmtool --json create veritech02/icbfs-fuse-test-2 icbfs-fuse-v4 --pool nvme-thin --memory 6 --vcpus 2 --disk-size 80 --playbook rotate_bot.yml --comment T192 claim 7$"; then
   pass "ICBFS_VM_COMMENT is passed to vmtool create as --comment"
 else fail "create comment: rc=$rc $(cat "$T/err")"; fi
 
@@ -524,23 +524,56 @@ LOOP=$(grep -nxF -- "$LINES" "$FAKE_LOG" | head -1 | cut -d: -f1)
 if called "^if \[ -f $PROFILE \]" && grep -qxF -- "  rule='$RULE'" "$FAKE_LOG" &&
   [ -n "$LOOP" ] && [ -n "$RELOAD" ] && [ "$LOOP" -lt "$RELOAD" ] &&
   called "grep -qxF -- \"\$line\" $LOCAL" && called "\"\$line\" | sudo tee -a $LOCAL" &&
-  [ "$(grep -c "apparmor_parser -r" "$FAKE_LOG")" = 1 ] && called -- "-o allow_other,dev,suid"; then
+  [ "$(grep -c "apparmor_parser -r" "$FAKE_LOG")" = 1 ] &&
+  [ "$(grep -c -- "-o allow_other,dev,suid'" "$REPO/test/linux/xfstests-in-container.sh")" = 2 ]; then
   pass "run-xfstests.sh's guest setup writes the fusermount3 rule and the dac_override and setuid deny lines once each and reloads the profile, only if the profile exists; the mounts keep dev,suid"
 else fail "xfstests apparmor setup: rc=$rc $(cat "$T/err")"; fi
 
-SHORTEN=' bash /home/bot/icbfs-test/test/linux/xfstests-shorten.sh /home/bot/xfstests-dev'
-LINE=$(grep -n "^XFSTESTS_007_ITERATIONS='' XFSTESTS_013_COUNT='' XFSTESTS_008_SIZES=''$SHORTEN$" "$FAKE_LOG" | head -1 | cut -d: -f1)
-if [ -n "$LINE" ] && [ "$LINE" -lt "$(grep -n 'local.config' "$FAKE_LOG" | head -1 | cut -d: -f1)" ]; then
-  pass "run-xfstests.sh shortens the slow tests on the VM before the check, with the script's defaults when nothing is set"
+# --- xfstests runs in a container on the guest (GNU coreutils) ---
+
+TAG=$( { echo 22348afe338c0f6d540c0d7ef0db749eaa51b218; cat "$REPO/test/linux/xfstests/Dockerfile"; } | sha256sum | cut -c1-12)
+IMG="icbfs-xfstests:$TAG"
+if called "sudo docker image inspect $IMG >/dev/null 2>&1 ||" &&
+  called "sudo docker build -q -t $IMG --build-arg XFSTESTS_REV=22348afe338c0f6d540c0d7ef0db749eaa51b218 /home/bot/icbfs-test/test/linux/xfstests" &&
+  called "CGO_ENABLED=0 go build -o icbfs-static ./cmd/icbfs" &&
+  called "sudo docker run --rm --name xfstests-[0-9]* --privileged --network host --device /dev/fuse  *-v /home/bot/icbfs-test:/icbfs:ro -v /etc/icbfs.env:/etc/icbfs.env:ro  *-v /home/bot/xfstests-run/results:/xfstests/results -v /home/bot/xfstests-run/tmp:/tmp .*  $IMG bash /icbfs/test/linux/xfstests-in-container.sh generic/001$" &&
+  ! called "cd /home/bot/xfstests-dev && sudo" ; then
+  pass "run-xfstests.sh builds the image if missing (tag from the Dockerfile and XFSTESTS_REV), a static icbfs, and runs the check in a privileged container on the host network with /dev/fuse, the tree read-only, and the guest's results and /tmp folders"
+else fail "xfstests container: rc=$rc $(cat "$T/err")"; fi
+
+if called "sudo docker rm -f xfstests-[0-9]*" &&
+  called "sudo mkdir -p /home/bot/xfstests-run/results/daemon && { sudo sh -c 'cp /home/bot/xfstests-run/tmp/icbfs-mount-\*.log /home/bot/xfstests-run/results/daemon/'"; then
+  pass "run-xfstests.sh copies each mount's daemon log into the results, and removes the container at the end"
+else fail "xfstests container cleanup: rc=$rc $(cat "$T/err")"; fi
+
+if called "-e XFSTESTS_007_ITERATIONS='' -e XFSTESTS_013_COUNT='' -e XFSTESTS_008_SIZES=''  *icbfs-xfstests:"; then
+  pass "run-xfstests.sh passes the shortening settings into the container, empty (the script's defaults) when nothing is set"
 else fail "xfstests shorten: rc=$rc $(cat "$T/err")"; fi
 
 reset; ENVS=(ICBFS_VM_HOST=veritech02 ICBFS_MINIO_VM_ENDPOINT=http://127.0.0.1:1 ICBFS_MINIO_ENDPOINT=http://127.0.0.1:1
   ICBFS_MINIO_BUCKET=b ICBFS_MINIO_ACCESS_KEY=k ICBFS_MINIO_SECRET_KEY=k
   XFSTESTS_007_ITERATIONS=100000 XFSTESTS_013_COUNT=1000 "XFSTESTS_008_SIZES=1024 2048 4096 65536")
 script test/linux/run-xfstests.sh 192.168.122.10 generic/001
-if called "^XFSTESTS_007_ITERATIONS='100000' XFSTESTS_013_COUNT='1000' XFSTESTS_008_SIZES='1024 2048 4096 65536'$SHORTEN$"; then
-  pass "run-xfstests.sh passes the XFSTESTS_* settings to the VM"
+if called "-e XFSTESTS_007_ITERATIONS='100000' -e XFSTESTS_013_COUNT='1000' -e XFSTESTS_008_SIZES='1024 2048 4096 65536'  *icbfs-xfstests:"; then
+  pass "run-xfstests.sh passes the XFSTESTS_* settings into the container"
 else fail "xfstests shorten settings: rc=$rc $(cat "$T/err")"; fi
+
+# The container's entry: GNU coreutils or nothing, the shortening before
+# local.config, the check under XFSTESTS_TIMEOUT.
+IC="$REPO/test/linux/xfstests-in-container.sh"
+SH=$(grep -n "^bash /icbfs/test/linux/xfstests-shorten.sh \$X$" "$IC" | cut -d: -f1)
+LC=$(grep -n "^cat >\$X/local.config" "$IC" | cut -d: -f1)
+if grep -q '\*"GNU coreutils"\*) ;;' "$IC" && grep -q 'exit 2 ;;' "$IC" && [ -n "$SH" ] && [ -n "$LC" ] && [ "$SH" -lt "$LC" ] &&
+  grep -q '^exec timeout "${XFSTESTS_TIMEOUT:-8h}" ./check "\$@"$' "$IC" &&
+  grep -q '^ln -sf /icbfs/icbfs-static /sbin/mount.fuse.icbfs$' "$IC"; then
+  pass "the container's entry refuses any ls but GNU coreutils', shortens before local.config, and runs the check under XFSTESTS_TIMEOUT with the static helper"
+else fail "xfstests container entry"; fi
+
+# The fuse template builds the same tag the runner looks for.
+if grep -q '{ echo "$XFSTESTS_REV"; cat "$dockerfile"; } | sha256sum | cut -c1-12' "$REPO/test/images/fuse.sh" &&
+  grep -q "^XFSTESTS_REV=22348afe338c0f6d540c0d7ef0db749eaa51b218" "$REPO/test/images/fuse.sh"; then
+  pass "test/images/fuse.sh builds icbfs-xfstests with run-xfstests.sh's tag rule and pin"
+else fail "fuse.sh image tag"; fi
 
 echo
 if [ "$fails" = 0 ]; then echo "target_test: all passed"; else echo "target_test: $fails failed"; exit 1; fi

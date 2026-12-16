@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# What the template icbfs-fuse-v3 holds: the guest the test/linux runs use
+# What the template icbfs-fuse-v4 holds: the guest the test/linux runs use
 # (icbfs-fuse-test, icbfs-fuse-test-2). Run on the build VM as `bot`
 # (README.md in this folder has the flow). Give the build VM 6 GiB: MinIO's
 # compile was OOM-killed at 2.
 #
 #   fuse.sh install     the packages, Go, Docker, timesyncd, and MinIO, stopped and off at boot
 #                       (test/minio/lib.sh starts it for a run with ICBFS_MINIO_VM=self)
-#   fuse.sh build       xfstests and cthon04 under /home/bot, as the runners build them
+#   fuse.sh build       xfstests and cthon04 under /home/bot, as the runners build them, and
+#                       the image run-xfstests.sh runs xfstests in (send test/linux/xfstests/Dockerfile
+#                       beside this script)
 #   fuse.sh clean       what no clone may share; then removes the folder it was sent in
 #   fuse.sh all         the three, in that order
 #   fuse.sh versions    what is in it, one line each
@@ -58,6 +60,15 @@ do_build() {
     git -C "$CTHON_DIR" checkout -q "$CTHON_REV"
     make -s -C "$CTHON_DIR" >/dev/null
   fi
+  # The image run-xfstests.sh runs xfstests in, tagged by its rule
+  # (xfstests_image_tag): from the pin and the Dockerfile. The guest's own
+  # xfstests above stays: test/multi takes fsstress from it.
+  local dockerfile tag
+  dockerfile="$(sent_dir)/Dockerfile"
+  [[ -f $dockerfile ]] || die "send test/linux/xfstests/Dockerfile beside fuse.sh"
+  tag=$( { echo "$XFSTESTS_REV"; cat "$dockerfile"; } | sha256sum | cut -c1-12)
+  sudo docker image inspect "icbfs-xfstests:$tag" >/dev/null 2>&1 ||
+    sudo docker build -q -t "icbfs-xfstests:$tag" --build-arg XFSTESTS_REV="$XFSTESTS_REV" -f "$dockerfile" "$(sent_dir)" >/dev/null
 }
 
 do_versions() {
@@ -69,6 +80,11 @@ do_versions() {
   ls -l "$XFSTESTS/ltp/fsstress" "$CTHON_DIR/basic/test1"
   echo "timesyncd $(systemctl is-enabled systemd-timesyncd)"
   echo "minio ${MINIO_TAG}, minio.service $(systemctl is-enabled minio 2>/dev/null || true)"
+  sudo docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' icbfs-xfstests
+  local img
+  for img in $(sudo docker image ls --format '{{.Repository}}:{{.Tag}}' icbfs-xfstests); do
+    echo "$img: $(sudo docker run --rm "$img" ls --version | head -n 1)"
+  done
 }
 
 case ${1:-} in

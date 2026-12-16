@@ -65,7 +65,7 @@ MINIO_SECRET_KEY=minioadmin
 # with Go, which it installs), minio-user, /var/lib/minio and minio.service.
 # enable starts it now and at every boot (icbfs-minio-v2); disable leaves it
 # stopped, for test/minio/lib.sh to start when a run puts its MinIO on that
-# guest (icbfs-fuse-v3). The caller removes ~/minio-src.
+# guest (icbfs-fuse-v3 and later). The caller removes ~/minio-src.
 install_minio() {
   local mode=$1 src="$HOME/minio-src"
   [[ $mode == enable || $mode == disable ]] || die "install_minio enable|disable"

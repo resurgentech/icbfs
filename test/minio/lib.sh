@@ -7,7 +7,7 @@
 # icbfs-minio-v2 when it is missing and started when it is shut off.
 # ICBFS_MINIO_VM=self puts it on the test guest itself (ICBFS_TEST_VM, else
 # icbfs-fuse-test): one guest a run, no second VM. minio_up starts
-# minio.service either way; icbfs-fuse-v3 holds it stopped.
+# minio.service either way; icbfs-fuse-v4 holds it stopped.
 # The guest outlives the run; each run gets its own bucket on it, and
 # minio_down deletes that bucket, never the guest, with one exception:
 # multi-test's own guest (minio_multi_guest: icbfs-minio-multi-<8 hex> on
@@ -135,7 +135,7 @@ minio_up() {
   local t ip port i want
   want="${ICBFS_MINIO_VM:-${ICBFS_VM_HOST:+$ICBFS_VM_HOST/}icbfs-minio}"
   # self: MinIO on the test guest itself (ICBFS_TEST_VM, else icbfs-fuse-test),
-  # whose template (icbfs-fuse-v3) holds it stopped.
+  # whose template (icbfs-fuse-v4) holds it stopped.
   [ "$want" = self ] && want="${ICBFS_TEST_VM:-icbfs-fuse-test}"
   t="$(vm_target_resolve "$want")" || return 1
   vm_target_ssh_opts "$t" || return 1
@@ -147,7 +147,7 @@ minio_up() {
   ip="$(minio_guest_up "$t")" || return 1
   # Started on every run: a no-op where it runs at boot (icbfs-minio-v2).
   minio_ssh "$ip" "sudo systemctl start minio" || {
-    echo "minio: could not start minio.service on $t (icbfs-minio-v2 and icbfs-fuse-v3 hold it)" >&2
+    echo "minio: could not start minio.service on $t (icbfs-minio-v2 and icbfs-fuse-v4 hold it)" >&2
     return 1
   }
   minio_sync_clock "$ip" || { echo "minio: could not set $t's clock" >&2; return 1; }

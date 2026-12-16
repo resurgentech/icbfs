@@ -32,7 +32,7 @@ guest and start a shut-off one:
 
 | guest | store image | memory GiB | vCPUs |
 |---|---|---|---|
-| `icbfs-fuse-test`, `icbfs-fuse-test-*` | `icbfs-fuse-v3` | 6 | 2 |
+| `icbfs-fuse-test`, `icbfs-fuse-test-*` | `icbfs-fuse-v4` | 6 | 2 |
 | `icbfs-multi-*` (test/multi) | `icbfs-multi-v2` | 1 | 1 |
 | `icbfs-minio` (test/minio) | `icbfs-minio-v2` | 2 | 1 |
 
@@ -56,7 +56,10 @@ workstation key. A run never creates a guest in this machine's libvirt.
 
 The fuse image carries xfstests and cthon04 already built under
 `/home/bot`, at the revisions `run-xfstests.sh` (`XFSTESTS_REV`) and
-`run-cthon.sh` (`CTHON_REV`) pin. When a pin moves, the image is rebuilt
+`run-cthon.sh` (`CTHON_REV`) pin, and the Docker image `run-xfstests.sh`
+runs xfstests in (`xfstests/Dockerfile`, GNU coreutils; its tag follows
+the Dockerfile and the pin, and a guest without it builds it on the
+first run). When a pin moves, the image is rebuilt
 (`test/images/fuse.sh`) and pushed again as the next version; until then
 the first xfstests or Connectathon run on a clone rebuilds at the new
 revision there. The multi-machine workloads copy fsstress and cthon04

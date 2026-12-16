@@ -75,9 +75,11 @@ The scripts create an `icbfs-minio` or `icbfs-minio-*` guest with
 template's size; the multi guests are made at their template's size. A guest that already exists is not resized:
 for an older one, run `vmtool resize-disk <host>/<vm> 160`.
 
-### icbfs-fuse-v3
+### icbfs-fuse-v4
 
 The guest of the `test/linux` runs (`icbfs-fuse-test`, `icbfs-fuse-test-2`).
+Send `fuse.sh`, `lib.sh` and `test/linux/xfstests/Dockerfile` in one folder,
+and write the run's log into that folder, so `clean` removes it.
 Built by `fuse.sh` (`install`, `build`, `clean`, `all`, `versions`) on a build
 VM of `--disk-size 30 --memory 6` (the base's 10 GB is too small for Go, Docker,
 xfstests and their build; MinIO's compile was OOM-killed at 2 GiB). Since v3 it
@@ -91,6 +93,10 @@ under `/home/bot` where the runners look, xfstests at the revision
 `run-xfstests.sh` pins (its build dependencies installed, and the
 `~/.xfstests-deps` marker that skips its apt step) and cthon04 at the revision
 `run-cthon.sh` pins, both built. A runner rebuilds either only if its pin moves.
+Since v4 it also holds the Docker image `icbfs-xfstests:<tag>` that
+`run-xfstests.sh` runs xfstests in (Ubuntu 24.04, GNU coreutils, xfstests at
+the same pin; the tag is `run-xfstests.sh`'s `xfstests_image_tag`). The
+guest's own xfstests stays for `test/multi`, which copies its `fsstress`.
 
 ### icbfs-multi-v2
 
