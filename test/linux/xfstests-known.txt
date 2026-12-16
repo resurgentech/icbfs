@@ -13,3 +13,6 @@ generic/478 an OFD lock goes at RELEASE, which FUSE sends asynchronously after t
 generic/504 /proc/locks lists only the kernel's own locks, not a FUSE filesystem's
 generic/684 as generic/683, for fpunch
 generic/685 as generic/683, for fzero
+generic/756 open_by_handle of a linked file is ESTALE, as generic/426
+generic/777 connectable file handles after a mount cycle, as generic/426
+generic/798 cachestat: icbfs mounts without the FUSE writeback cache, so a buffered write goes straight to the daemon and leaves no dirty pages to count
